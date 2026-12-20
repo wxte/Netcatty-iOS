@@ -103,6 +103,11 @@ struct FileDirectory {
 
     func copy(_ item: RemoteItem, to other: FileDirectory, progress: FileProgress?) async throws {
         if link === other.link && path == other.path { throw FileFailure.duplicate }
+        guard item.directory || item.regular else { throw FileFailure.special }
+        if item.directory {
+            try await copyFolder(item, to: other, progress: progress)
+            return
+        }
         if let link {
             if other.link == nil {
                 try await link.download(item, at: path, to: other.localURL(item.name), progress: progress)
@@ -116,6 +121,47 @@ struct FileDirectory {
         } else {
             try await other.receive(localURL(item.name), progress: progress)
         }
+    }
+
+    // Plan before writing. This also prevents a destination under the same tree
+    // in another SSH session from being discovered during the transfer.
+    private func copyFolder(_ item: RemoteItem, to other: FileDirectory, progress: FileProgress?) async throws {
+        let root = try RemotePath.child(item.name, of: path)
+        if link === other.link && (other.path == root || other.path.hasPrefix(root + "/")) { throw FileFailure.special }
+        var queue = [(self, other, item, 0)]
+        var index = 0
+        while index < queue.count {
+            try Task.checkCancellation()
+            let (src, dest, entry, depth) = queue[index]
+            index += 1
+            guard depth <= 32 else { throw FileFailure.treeLimit }
+            if !entry.directory {
+                guard entry.regular else { throw FileFailure.special }
+                continue
+            }
+            let folder = src.moving(to: try RemotePath.child(entry.name, of: src.path))
+            let target = dest.moving(to: try RemotePath.child(entry.name, of: dest.path))
+            let (actual, children) = try await folder.listing()
+            guard actual.path == folder.path else { throw FileFailure.changed }
+            guard queue.count + children.count <= 10_000 else { throw FileFailure.treeLimit }
+            for child in children { queue.append((folder, target, child, depth + 1)) }
+        }
+        for (src, dest, child, _) in queue {
+            try Task.checkCancellation()
+            if child.directory { try await dest.rename(nil, to: child.name) }
+            else { try await src.copy(child, to: dest, progress: progress) }
+        }
+    }
+
+    func replaceLocal(_ original: String, expected: Data, with text: String) async throws {
+        guard link == nil else { throw FileFailure.changed }
+        let dest = try localURL(original)
+        guard text.utf8.count <= 1_048_576 else { throw FileFailure.notText }
+        let info = try dest.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard info.isRegularFile == true, info.fileSize == expected.count,
+              try Data(contentsOf: dest) == expected else { throw FileFailure.changed }
+        try Task.checkCancellation()
+        try Data(text.utf8).write(to: dest, options: .atomic)
     }
 
     func stage(_ item: RemoteItem, in folder: URL, text: Bool, progress: FileProgress?) async throws -> URL {

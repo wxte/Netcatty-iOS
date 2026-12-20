@@ -203,7 +203,7 @@ struct SettingsScreen: View {
             SettingsExtras()
             TransferSettings()
             Section("终端") {
-                Stepper("字号  \(Int(fontSize)) pt", value: $fontSize, in: 10...24)
+                Stepper("字号  \(Int(fontSize)) pt", value: $fontSize, in: 6...24)
                 Text("长按空白处可粘贴。双击选词、三击选行，拖动手柄调整选区。")
                     .foregroundStyle(.secondary).font(.footnote)
             }
@@ -257,6 +257,63 @@ private struct ModelEditor: View {
     @Environment(Workspace.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State var settings: AISettings
+    @State private var original: AISettings
+    @State private var candidates = [String]()
+    @State private var loading: Task<Void, Never>?
+    @State private var generation = UUID()
+    @State private var picking = false
+    @State private var filter = ""
+
+    init(settings: AISettings) {
+        _settings = State(initialValue: settings)
+        _original = State(initialValue: settings)
+    }
+
+    private func resetFetch() {
+        generation = UUID()
+        loading?.cancel()
+        loading = nil
+        candidates = []
+        problem = nil
+    }
+
+    private func loadModels() {
+        resetFetch()
+        let token = generation, endpoint = settings.endpoint, key = settings.key
+        loading = Task { @MainActor in
+            defer { if generation == token { loading = nil } }
+            do {
+                let list = try await CattyClient().models(endpoint: endpoint, apiKey: key)
+                guard !Task.isCancelled, generation == token, settings.endpoint == endpoint,
+                      settings.key == key, original == model.ai else { return }
+                candidates = list
+                filter = ""
+                picking = true
+            } catch {
+                if !Task.isCancelled && generation == token { problem = error.localizedDescription }
+            }
+        }
+    }
+
+    private var modelOptions: some View {
+        Group {
+            SecureField("API Key（按服务商要求）", text: Binding(get: { settings.key }, set: { value in
+                if value != settings.key { resetFetch(); settings.key = value }
+            }))
+            if loading != nil {
+                Button("取消拉取") { resetFetch() }
+            } else {
+                Button("拉取模型列表") { loadModels() }
+            }
+            if !candidates.isEmpty { Button("选择已拉取的模型（\(candidates.count)）") { picking = true } }
+            Picker("思考强度", selection: $settings.reasoningEffort) {
+                Text("默认（不发送）").tag(nil as CattyEffort?)
+                ForEach(CattyEffort.allCases, id: \.rawValue) { effort in
+                    Text(effort.rawValue).tag(Optional(effort))
+                }
+            }
+        }
+    }
     @State private var problem: String?
 
     var body: some View {
@@ -265,7 +322,10 @@ private struct ModelEditor: View {
                 TextField("HTTPS 接口，例如 https://example.com/v1", text: Binding(
                     get: { settings.endpoint },
                     set: { next in
-                        if next != settings.endpoint { settings.key = ""; settings.models = [] }
+                        if next != settings.endpoint {
+                            resetFetch()
+                            settings.key = ""; settings.models = []; settings.model = ""; settings.reasoningEffort = nil
+                        }
                         settings.endpoint = next
                     }))
                     .keyboardType(.URL)
@@ -284,18 +344,31 @@ private struct ModelEditor: View {
                         }
                     }
                 }
-                SecureField("API Key（按服务商要求）", text: $settings.key)
+                modelOptions
             } header: { Text("OpenAI 兼容服务") } footer: {
                 Text("请填写基础地址或完整的 /chat/completions 地址。修改地址后须重新输入密钥。修改服务地址或密钥会清空当前对话。保存不同模型 ID 可在对话中切换。")
             }
             if let problem { Text(problem).foregroundStyle(.red) }
         }
         .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .onDisappear { if !picking { resetFetch() } }
+        .sheet(isPresented: $picking) {
+            NavigationStack {
+                List(candidates.filter { filter.isEmpty || $0.localizedCaseInsensitiveContains(filter) }, id: \.self) { name in
+                    Button { settings.model = name; picking = false } label: { Text(verbatim: name) }
+                }
+                .searchable(text: $filter, prompt: "搜索模型 ID")
+                .navigationTitle("选择模型").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("取消") { picking = false } }
+            }
+        }
         .navigationTitle("Catty 模型").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存") {
                     do {
+                        guard original == model.ai else { problem = "服务配置已变更，请重新打开设置。"; return }
+                        resetFetch()
                         settings.endpoint = settings.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
                         settings.model = settings.model.trimmingCharacters(in: .whitespacesAndNewlines)
                         var names = settings.models ?? []

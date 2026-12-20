@@ -10,6 +10,7 @@ struct FilesScreen: View {
     @State private var right = BrowserPane()
     @State private var initialized = false
     @State private var previous: UUID?
+    @State private var previousConnection: ObjectIdentifier?
 
     private var sources: [Session] { model.sessions.filter { $0.state == .online && $0.connection != nil } }
     private var busy: Bool { left.job != nil || right.job != nil }
@@ -42,12 +43,19 @@ struct FilesScreen: View {
                 initialized = true
                 right.select(nil)
                 left.select(sources.first { $0.id == model.selection })
-            } else if previous != model.selection, !busy, let source = sources.first(where: { $0.id == model.selection }) {
+            } else if !busy, let source = sources.first(where: { $0.id == model.selection }),
+                      previous != model.selection || previousConnection != source.connection.map(ObjectIdentifier.init) {
                 left.select(source)
             }
             previous = model.selection
+            previousConnection = model.active?.connection.map(ObjectIdentifier.init)
         }
         .onChange(of: sources.compactMap { $0.connection.map(ObjectIdentifier.init) }) {
+            if model.tab == .files, !busy, let session = sources.first(where: { $0.id == model.selection }),
+               previousConnection != session.connection.map(ObjectIdentifier.init) {
+                left.select(session)
+                previousConnection = session.connection.map(ObjectIdentifier.init)
+            }
             for pane in [left, right] {
                 if let link = pane.directory.link, !sources.contains(where: { $0.connection === link }) {
                     pane.disconnected()
@@ -62,6 +70,8 @@ private struct EditDocument: Identifiable {
     let directory: FileDirectory
     var name: String
     var body: String
+    var original: String?
+    var bytes: Data?
 }
 private struct Export: Identifiable {
     let id = UUID()
@@ -157,7 +167,9 @@ private struct Export: Identifiable {
         previous = done
         progress = total.flatMap { $0 > 0 ? min(1, Double(done) / Double($0)) : nil }
         let speed = Double(done) / max(0.1, now.timeIntervalSince(started))
-        status = fileSize(done) + " · " + fileSize(UInt64(min(speed, 1e15))) + "/s"
+        let percent = progress.map { "\(Int($0 * 100))% " } ?? ""
+        let expected = total.map { "/" + fileSize($0) } ?? ""
+        status = percent + fileSize(done) + expected + " · " + fileSize(UInt64(min(speed, 1e15))) + "/s"
     }
 
     func open(_ item: RemoteItem, text: Bool) {
@@ -176,7 +188,7 @@ private struct Export: Identifiable {
                 guard data.count <= 1_048_576, !data.contains(0), let value = String(data: data, encoding: .utf8) else {
                     throw FileFailure.notText
                 }
-                self.document = EditDocument(directory: src, name: item.name + ".new", body: value)
+                self.document = EditDocument(directory: src, name: item.name + ".new", body: value, original: item.name, bytes: data)
             } else {
                 self.staging = dir
                 self.export = Export(url: file)
@@ -199,7 +211,11 @@ private struct Browser: View {
     @State private var selected: RemoteItem?
     @State private var name = ""
     @State private var deleting: RemoteItem?
-    @State private var transfer: RemoteItem?
+    @State private var transfer: [RemoteItem]?
+    @State private var choosing = false
+    @State private var selectedFiles: Set<String> = []
+    @State private var permission: RemoteItem?
+    @State private var mode = ""
     @State private var target: FileDirectory?
     private var locked: Bool { pane.job != nil || other?.job != nil }
     private var dir: FileDirectory { pane.directory }
@@ -208,12 +224,22 @@ private struct Browser: View {
             (pane.search.isEmpty || $0.name.localizedCaseInsensitiveContains(pane.search)) }
     }
 
-    var body: some View {
+    private var listing: some View {
         VStack(spacing: 0) {
             controls.disabled(locked)
+            if choosing {
+                HStack(spacing: 8) {
+                    Button("取消") { finishPicking() }
+                    Spacer(minLength: 0)
+                    Button("复制 \(selectedFiles.count) 项") {
+                        target = other?.directory
+                        transfer = pane.files.filter { selectedFiles.contains($0.name) }
+                    }.disabled(selectedFiles.isEmpty || other?.ready != true)
+                }.disabled(locked).font(.footnote.bold()).padding(.horizontal, 9).frame(height: 34)
+            }
             if pane.job != nil {
                 VStack {
-                    ProgressView(value: pane.progress)
+                    if let value = pane.progress { ProgressView(value: value) } else { ProgressView().controlSize(.small) }
                     HStack {
                         Text(pane.status).font(.caption).lineLimit(1).minimumScaleFactor(0.65)
                         Spacer()
@@ -225,11 +251,24 @@ private struct Browser: View {
                 .listStyle(.plain).disabled(locked || !pane.ready)
                 .overlay {
                     if pane.job == nil && visible.isEmpty {
-                        Text(pane.ready ? "目录为空或无匹配项" : "请选择文件来源").font(.footnote).foregroundStyle(.secondary)
+                        if other == nil && pane.ready && pane.search.isEmpty && pane.files.isEmpty {
+                            EmptyPage(symbol: "folder", title: "目录为空", subtitle: "从“文件”App 导入文件，或通过上方菜单切换到 SSH 服务器。",
+                                      primary: "导入文件", action: { target = dir; upload = true }, controls: 124)
+                        } else {
+                            Text(pane.ready ? "目录为空或无匹配项" : "请选择文件来源").font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+        .onChange(of: dir.path) { finishPicking() }
+        .onChange(of: dir.link.map(ObjectIdentifier.init)) { finishPicking() }
+        .onChange(of: other != nil) { finishPicking() }
+        .onChange(of: pane.files.map(\.name)) { _, names in selectedFiles.formIntersection(names) }
+    }
+
+    private var documents: some View {
+        listing
         .fileImporter(isPresented: $upload, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
             guard let urls = try? result.get(), let dest = target, dest.link === dir.link, dest.path == dir.path, pane.ready else { return }
             pane.perform("导入文件") { progress in
@@ -246,6 +285,10 @@ private struct Browser: View {
                 if pane.ready && dir.link === doc.directory.link && dir.path == doc.directory.path { pane.browse(dir.path) }
             }
         }
+    }
+
+    var body: some View {
+        documents
         .alert(selected == nil ? "新建文件夹" : "重命名", isPresented: $editing) {
             TextField("名称", text: $name).autocorrectionDisabled().textInputAutocapitalization(.never)
             Button("确定") {
@@ -257,6 +300,18 @@ private struct Browser: View {
             }.disabled(!pane.ready || !RemotePath.valid(name) || pane.files.contains(where: { $0.name == name }))
             Button("取消", role: .cancel) {}
         }
+        .alert("修改 Unix 权限", isPresented: showing($permission), presenting: permission) { item in
+            TextField("三位八进制数，如 640", text: $mode).keyboardType(.numberPad)
+            Button("确认修改") {
+                guard let value = UInt32(mode, radix: 8), let link = dir.link else { return }
+                let dest = dir
+                pane.perform("更新权限") { _ in
+                    try await link.setMode(value, item: item, at: dest.path)
+                    try await pane.refresh(dest)
+                }
+            }.disabled(mode.count != 3 || !mode.utf8.allSatisfy { (48...55).contains($0) } || !pane.ready)
+            Button("取消", role: .cancel) {}
+        } message: { item in Text(verbatim: "\(dir.label)\n\(item.name)\n只修改这一项，不递归更改内容。") }
         .alert("永久删除？", isPresented: showing($deleting), presenting: deleting) { item in
             Button("删除", role: .destructive) {
                 let dest = dir
@@ -270,17 +325,26 @@ private struct Browser: View {
         .alert("复制到另一栏？", isPresented: showing($transfer), presenting: transfer) { item in
             Button("复制") { copy(item) }.disabled(!pane.ready || other?.ready != true)
             Button("取消", role: .cancel) {}
-        } message: { item in Text(verbatim: "\(dir.label)\n\(item.name)\n→ \(target?.label ?? "")\n同名文件不会被覆盖。") }
+        } message: { items in
+            let names = items.prefix(4).map(\.name).joined(separator: "、")
+            Text(verbatim: "\(dir.label)\n\(names)（共 \(items.count) 项）\n→ \(target?.label ?? "")\n不覆盖同名文件。目录包含隐藏文件，服务器间传输经本机中转。中断时保留已完成的文件。")
+        }
         .alert("文件", isPresented: showing($pane.issue)) { Button("好", role: .cancel) {} }
             message: { Text(pane.issue ?? "") }
     }
 
-    private func copy(_ item: RemoteItem) {
+    private func finishPicking() {
+        choosing = false
+        selectedFiles.removeAll()
+    }
+
+    private func copy(_ items: [RemoteItem]) {
         guard let other, let dest = target, dest.link === other.directory.link, dest.path == other.directory.path, !locked else { return }
         let src = dir
         pane.perform("传输中") { progress in
-            try await src.copy(item, to: dest, progress: progress)
-            if other.ready && other.directory.link === dest.link { other.browse(dest.path) }
+            defer { if other.ready && other.directory.link === dest.link { other.browse(dest.path) } }
+            for item in items { try await src.copy(item, to: dest, progress: progress) }
+            finishPicking()
         }
     }
 
@@ -299,6 +363,11 @@ private struct Browser: View {
                 Button { pane.browse(dir.path) } label: { Image(systemName: "arrow.clockwise").frame(width: 30, height: 36) }
                     .accessibilityLabel("刷新")
                 Menu {
+                    if let other, other.ready && pane.ready {
+                        Button(choosing ? "退出多选" : "多选复制", systemImage: "checkmark.circle") {
+                            if choosing { finishPicking() } else { choosing = true }
+                        }
+                    }
                     Button("导入文件", systemImage: "arrow.up.doc") { target = dir; upload = true }.disabled(!pane.ready)
                     Button("新建文件夹", systemImage: "folder.badge.plus") {
                         selected = nil
@@ -322,28 +391,43 @@ private struct Browser: View {
 
     private func row(_ item: RemoteItem) -> some View {
         HStack(spacing: 3) {
-            Button { pane.open(item, text: false) } label: {
+            Button {
+                if choosing {
+                    if !selectedFiles.insert(item.name).inserted { selectedFiles.remove(item.name) }
+                } else { pane.open(item, text: false) }
+            } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: item.directory ? "folder.fill" : "doc").foregroundStyle(Color.clay)
+                    if choosing {
+                        Image(systemName: selectedFiles.contains(item.name) ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(Color.clay)
+                    } else {
+                        Image(systemName: item.directory ? "folder.fill" : "doc").foregroundStyle(Color.clay)
+                    }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: item.name).font(.subheadline).lineLimit(2)
                         if !item.directory, let size = item.size { Text(fileSize(size)).font(.caption).foregroundStyle(.secondary) }
                     }
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).disabled(choosing && !item.directory && !item.regular)
             Menu {
-                if !item.directory {
-                    if let other, other.ready {
-                        Button("复制到另一栏", systemImage: "doc.on.doc") { target = other.directory; transfer = item }
+                if let other, other.ready, item.regular || item.directory {
+                    Button("复制到另一栏", systemImage: "doc.on.doc") { target = other.directory; transfer = [item] }
+                }
+                if let current = item.mode, current <= 0o777, item.regular || item.directory {
+                    Button("权限 · " + String(format: "%03o", current), systemImage: "key") {
+                        mode = String(format: "%03o", current)
+                        permission = item
                     }
+                }
+                if !item.directory {
                     Button("文本编辑与另存", systemImage: "doc.text") { pane.open(item, text: true) }
                     Button("分享", systemImage: "square.and.arrow.up") { pane.open(item, text: false) }
                 }
                 Button("复制路径") { UIPasteboard.general.string = try? RemotePath.child(item.name, of: dir.path) }
                 Button("重命名", systemImage: "pencil") { selected = item; name = item.name; editing = true }
                 Button("删除", systemImage: "trash", role: .destructive) { deleting = item }
-            } label: { Image(systemName: "ellipsis.circle").frame(width: 34, height: 40) }
+            } label: { Image(systemName: "ellipsis.circle").frame(width: 34, height: 40) }.disabled(choosing)
         }
     }
 }
@@ -354,30 +438,56 @@ private struct FileTextEditor: View {
     let saved: () -> Void
     @State private var busy = false
     @State private var error: String?
+    @State private var discard = false
+    @State private var replace = false
+    @State private var font: Double = 15
+    private var dirty: Bool { (file.bytes ?? Data()) != Data(file.body.utf8) }
+
+    private func write(_ overwrite: Bool) {
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                if overwrite, let name = file.original, let data = file.bytes {
+                    try await file.directory.replaceLocal(name, expected: data, with: file.body)
+                } else { try await file.directory.save(file.body, as: file.name) }
+                saved()
+                dismiss()
+            } catch { self.error = (error as? FileFailure)?.localizedDescription ?? "写入失败，请检查目录和权限。" }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading) {
                 Text(file.directory.label).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 TextField("新文件名", text: $file.name).textFieldStyle(.roundedBorder)
-                TextEditor(text: $file.body).font(.body.monospaced())
+                HStack {
+                    Stepper("字号 \(Int(font))", value: $font, in: 10...26)
+                    if file.directory.link == nil && file.original != nil {
+                        Button("保存原件") { replace = true }.disabled(!dirty)
+                    }
+                }
+                TextEditor(text: $file.body).font(.system(size: font, design: .monospaced))
                 Text("UTF-8 · 最大 1 MB · 另存为新文件，保留原件").font(.caption).foregroundStyle(.secondary)
             }.padding().autocorrectionDisabled().textInputAutocapitalization(.never).disabled(busy)
                 .navigationTitle("编辑文本").navigationBarTitleDisplayMode(.inline)
                 .interactiveDismissDisabled()
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { if dirty { discard = true } else { dismiss() } }.disabled(busy) }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("另存") {
-                            busy = true
-                            Task {
-                                defer { busy = false }
-                                do { try await file.directory.save(file.body, as: file.name); saved(); dismiss() }
-                                catch { self.error = (error as? FileFailure)?.localizedDescription ?? "写入失败，请检查目录和权限。" }
-                            }
-                        }.disabled(!RemotePath.valid(file.name) || busy)
+                        Button("另存") { write(false) }.disabled(!RemotePath.valid(file.name) || busy)
                     }
                 }
-                .alert("另存失败", isPresented: showing($error)) { Button("好") {} } message: { Text(error ?? "") }
+                .alert("放弃未保存的修改？", isPresented: $discard) {
+                    Button("放弃修改", role: .destructive) { dismiss() }
+                    Button("继续编辑", role: .cancel) {}
+                }
+                .alert("替换本机原件？", isPresented: $replace) {
+                    Button("保存原件", role: .destructive) { write(true) }
+                    Button("取消", role: .cancel) {}
+                } message: { Text(verbatim: file.original ?? "") }
+                .alert("写入失败", isPresented: showing($error)) { Button("好") {} } message: { Text(error ?? "") }
         }
     }
 }

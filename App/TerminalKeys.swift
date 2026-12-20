@@ -49,6 +49,13 @@ enum TerminalModifier: String { case control = "Ctrl", alt = "Alt", shift = "Shi
             return
         }
         switch key {
+        case "F1","F2","F3","F4":
+            let suffix = ["F1": "P","F2": "Q","F3": "R","F4": "S"][key] ?? "P"
+            send(txt: parameter == 1 ? "\u{1b}O" + suffix : "\u{1b}[1;\(parameter)" + suffix)
+        case "F5","F6","F7","F8","F9","F10","F11","F12":
+            let number = ["F5":15,"F6":17,"F7":18,"F8":19,"F9":20,"F10":21,"F11":23,"F12":24][key] ?? 15
+            let modifier = parameter == 1 ? "" : ";\(parameter)"
+            send(txt: "\u{1b}[\(number)\(modifier)~")
         case "↑": sendKeyUp()
         case "↓": sendKeyDown()
         case "←": sendKeyLeft()
@@ -71,7 +78,7 @@ enum TerminalModifier: String { case control = "Ctrl", alt = "Alt", shift = "Shi
 }
 
 private enum KeyOrder {
-    static let standard = ["Esc","Tab","Alt","Ctrl","Ctrl+C","←","↑","↓","|","→","Shift","Home","End","PgUp","PgDn","Del","Ctrl+D","Ctrl+L","Ctrl+Z","Enter"]
+    static let standard = ["Esc","Tab","Alt","Ctrl","Ctrl+C","←","↑","↓","|","→","Shift","Home","End","PgUp","PgDn","Del","Ctrl+D","Ctrl+L","Ctrl+Z","Enter","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12"]
     static let initial = standard.joined(separator: "\n")
 }
 
@@ -139,7 +146,7 @@ struct TerminalPreferences: View {
     var body: some View {
         Form {
             Section("终端显示") {
-                Stepper("字号  \(Int(fontSize)) pt", value: $fontSize, in: 10...24)
+                Stepper("字号  \(Int(fontSize)) pt", value: $fontSize, in: 6...24)
                 Picker("配色", selection: $appearance) {
                     ForEach(TerminalPalette.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
                 }

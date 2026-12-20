@@ -136,16 +136,45 @@ private struct RootView: View {
     }
 }
 
+struct EmptyPage: View {
+    let symbol: String
+    let title: String
+    let subtitle: String
+    let primary: String
+    let action: () -> Void
+    var secondary: String? = nil
+    var more: (() -> Void)? = nil
+    var controls: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { box in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Image(systemName: symbol).font(.system(size: 40, weight: .medium))
+                        .frame(height: 58).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text(title).font(.title2.bold()).multilineTextAlignment(.center)
+                        .padding(.top, 7)
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).frame(minHeight: 48, alignment: .top).padding(.top, 5)
+                    Button(primary, action: action).buttonStyle(.borderedProminent)
+                        .frame(minHeight: 44)
+                    Group {
+                        if let secondary, let more { Button(secondary, action: more) }
+                        else { Color.clear }
+                    }.frame(height: 42)
+                }
+                .padding(.horizontal, 20)
+                .frame(maxWidth: .infinity, minHeight: max(0, box.size.height - controls))
+            }.scrollBounceBehavior(.basedOnSize)
+        }
+    }
+}
+
 struct ChooseHost: View {
     @Environment(Workspace.self) private var model
     var body: some View {
-        ContentUnavailableView {
-            Label("还没有连接", systemImage: "terminal")
-        } description: {
-            Text("从保险库打开一个会话。")
-        } actions: {
-            Button("选择主机") { model.tab = .hosts }.buttonStyle(.borderedProminent)
-        }
+        EmptyPage(symbol: "terminal", title: "还没有连接", subtitle: "从保险库打开 SSH 或 Telnet 会话。",
+                  primary: "选择主机", action: { model.tab = .hosts })
     }
 }
 

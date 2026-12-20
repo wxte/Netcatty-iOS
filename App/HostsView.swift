@@ -5,6 +5,8 @@ struct HostsView: View {
     @Environment(Workspace.self) private var model
     @AppStorage("fontSize") private var fontSize = 13.0
     @AppStorage("hostLayout") private var layout = "grid"
+    @AppStorage("hostSort") private var sort = "manual"
+    @AppStorage("hostSingleTap") private var singleTap = true
     @State private var editing: Profile?
     @State private var deleting: Profile?
     @State private var telnet: Profile?
@@ -20,7 +22,15 @@ struct HostsView: View {
             let terms = [p.host.name, p.host.address, p.host.user, p.group, p.host.transport.rawValue] + p.tags
             return (filter.isEmpty || p.tags.contains(filter) || p.group == filter) &&
                 (query.isEmpty || terms.joined(separator: " ").localizedCaseInsensitiveContains(query))
-        }.sorted { $0.pinned && !$1.pinned }
+        }.sorted { a, b in
+            if a.pinned != b.pinned { return a.pinned }
+            switch sort {
+            case "name": return a.host.name.localizedStandardCompare(b.host.name) == .orderedAscending
+            case "address": return a.host.address.localizedStandardCompare(b.host.address) == .orderedAscending
+            case "group": return a.group.localizedStandardCompare(b.group) == .orderedAscending
+            default: return false
+            }
+        }
     }
 
     private var filters: [String] {
@@ -50,28 +60,21 @@ struct HostsView: View {
             if !filter.isEmpty {
                 Button("\(filter)  ×") { filter = "" }.font(.caption.bold()).buttonStyle(.bordered)
             }
-            ScrollView {
-                VStack(spacing: 15) {
-                    if !model.sessions.isEmpty && query.isEmpty { sessions }
-                    if model.profiles.isEmpty {
-                        ContentUnavailableView {
-                            Label("添加第一台主机", systemImage: "server.rack")
-                        } description: {
-                            Text("新建 SSH 或 Telnet 连接，也可以导入旧版导出的保险库。")
-                        } actions: {
-                            Button("添加主机", systemImage: "plus") { editing = Profile() }
-                                .buttonStyle(.borderedProminent)
-                            Button("导入保险库") { transfer = true }.padding(.top, 8)
-                        }.padding(.top, 36)
-                    } else if results.isEmpty {
-                        ContentUnavailableView.search(text: query)
-                    } else if layout == "tree" {
-                        tree
-                    } else {
-                        hostGrid(results, cards: layout == "grid")
-                    }
-                }.padding(.horizontal, 16).padding(.bottom, 24)
-            }.scrollDismissesKeyboard(.immediately)
+            if model.profiles.isEmpty && model.sessions.isEmpty {
+                EmptyPage(symbol: "server.rack", title: "添加第一台主机",
+                          subtitle: "新建 SSH 或 Telnet 连接，也可以导入旧版导出的保险库。",
+                          primary: "添加主机", action: { editing = Profile() },
+                          secondary: "导入保险库", more: { transfer = true }, controls: 58)
+            } else {
+                ScrollView {
+                    VStack(spacing: 15) {
+                        if !model.sessions.isEmpty && query.isEmpty { sessions }
+                        if results.isEmpty { ContentUnavailableView.search(text: query) }
+                        else if layout == "tree" { tree }
+                        else { hostGrid(results, cards: layout == "grid") }
+                    }.padding(.horizontal, 16).padding(.bottom, 24)
+                }.scrollDismissesKeyboard(.immediately)
+            }
         }
         .onChange(of: filters) { if !filters.contains(filter) { filter = "" } }
         .sheet(item: $editing) { HostEditor(profile: $0) }
@@ -95,6 +98,13 @@ struct HostsView: View {
                 Label("列表", systemImage: "list.bullet").tag("list")
                 Label("分组树", systemImage: "list.bullet.indent").tag("tree")
             }
+            Picker("排序", selection: $sort) {
+                Text("手动排序").tag("manual")
+                Text("按名称").tag("name")
+                Text("按地址").tag("address")
+                Text("按分组").tag("group")
+            }
+            Toggle("轻点直接连接", isOn: $singleTap)
             Divider()
             Button("SSH 密钥", systemImage: "key") { keyring = true }
             Button("管理分组", systemImage: "folder") { groups = true }
@@ -143,13 +153,38 @@ struct HostsView: View {
         }
     }
 
+    private func reorder(_ value: String?, before target: Profile) -> Bool {
+        guard let value, let id = UUID(uuidString: value),
+              let from = model.profiles.firstIndex(where: { $0.id == id }),
+              let to = model.profiles.firstIndex(where: { $0.id == target.id }),
+              from != to, model.profiles[from].pinned == target.pinned else { return false }
+        model.change { shelf in
+            shelf.profiles.move(fromOffsets: IndexSet(integer: from), toOffset: from < to ? to + 1 : to)
+        }
+        sort = "manual"
+        return true
+    }
+
     private func hostGrid(_ entries: [Profile], cards: Bool) -> some View {
         LazyVGrid(columns: cards ? [GridItem(.adaptive(minimum: 148), spacing: 12)] : [GridItem(.flexible())], spacing: 12) {
             ForEach(entries) { item in
-                HostCard(profile: item, cards: cards, open: {
+                HostCard(profile: item, cards: cards, singleTap: singleTap, open: {
                     if item.host.transport == .telnet { telnet = item }
                     else { model.open(item, fontSize: fontSize) }
-                }, edit: { editing = item }, remove: { deleting = item })
+                }, edit: { editing = item }, duplicate: {
+                    var copy = item
+                    copy.host.id = UUID()
+                    copy.sourceID = nil
+                    copy.host.label = item.host.name + " 副本"
+                    copy.credential = Credential()
+                    copy.host.identityID = nil
+                    copy.host.proxy?.password = ""
+                    copy.host.startup = ""
+                    copy.host.environment = nil
+                    editing = copy
+                }, remove: { deleting = item })
+                .draggable(item.id.uuidString)
+                .dropDestination(for: String.self) { values, _ in reorder(values.first, before: item) }
             }
         }
     }
@@ -178,8 +213,10 @@ private struct HostCard: View {
     @Environment(Workspace.self) private var model
     let profile: Profile
     let cards: Bool
+    let singleTap: Bool
     let open: () -> Void
     let edit: () -> Void
+    let duplicate: () -> Void
     let remove: () -> Void
     private var host: NetcattyCore.Host { profile.host }
     private var details: String {
@@ -187,7 +224,7 @@ private struct HostCard: View {
     }
     var body: some View {
         HStack(alignment: cards ? .top : .center, spacing: 6) {
-            Button(action: open) {
+            Button(action: singleTap ? open : edit) {
                 let layout = cards ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
                 layout {
                     HStack(spacing: 7) {
@@ -195,6 +232,11 @@ private struct HostCard: View {
                             .font(.body).foregroundStyle(Color.clay)
                             .frame(width: 36, height: 36)
                             .background(Color.clay.opacity(0.11), in: RoundedRectangle(cornerRadius: 11))
+                        .overlay(alignment: .bottomTrailing) {
+                            if model.sessions.contains(where: { $0.host.id == host.id && $0.state == .online }) {
+                                Circle().fill(.mint).frame(width: 9, height: 9).accessibilityLabel("已连接")
+                            }
+                        }
                         if cards {
                             Text(host.transport.rawValue.uppercased()).font(.caption2.bold()).foregroundStyle(.secondary)
                         }
@@ -213,7 +255,9 @@ private struct HostCard: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain)
             Menu {
+                Button("连接", systemImage: "terminal", action: open)
                 Button("编辑", systemImage: "pencil", action: edit)
+                Button("复制为新主机", systemImage: "doc.on.doc", action: duplicate)
                 Button(profile.pinned ? "取消置顶" : "置顶", systemImage: "pin") {
                     var updated = profile
                     updated.pinned.toggle()

@@ -2,7 +2,8 @@ import Foundation
 import Security
 import NetcattyCore
 
-struct AISettings: Codable {
+struct AISettings: Codable, Equatable {
+    var reasoningEffort: CattyEffort?
     var endpoint = "https://api.openai.com/v1"
     var model = ""
     var key = ""

@@ -58,7 +58,7 @@ struct TerminalScreen: View {
                 ChooseHost()
             }
         }
-        .background(Color(uiColor: .systemBackground))
+        .background(Color(uiColor: model.active == nil ? .systemGroupedBackground : .systemBackground))
         .onChange(of: model.selection) {
             if !split.contains(where: { $0 == model.selection }) { split = [] }
         }

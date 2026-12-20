@@ -34,15 +34,10 @@ struct SnippetsView: View {
             }
             SearchBox(text: $query, prompt: "搜索名称、命令或分组").padding(.horizontal, 16).padding(.vertical, 10)
             if matches.isEmpty {
-                Spacer()
-                ContentUnavailableView {
-                    Label("还没有匹配的命令", systemImage: "chevron.left.forwardslash.chevron.right")
-                } description: {
-                    Text("保存常用命令，连接后再选择要发送到的终端。")
-                } actions: {
-                    Button("新建片段") { edit = Snippet() }.buttonStyle(.borderedProminent)
-                }
-                Spacer()
+                EmptyPage(symbol: "chevron.left.forwardslash.chevron.right",
+                          title: query.isEmpty ? "还没有命令片段" : "未找到匹配的片段",
+                          subtitle: "保存常用命令，连接后再选择要发送到的终端。",
+                          primary: "新建片段", action: { edit = Snippet() }, controls: 58)
             } else {
                 List {
                     ForEach(sections.keys.sorted(), id: \.self) { name in

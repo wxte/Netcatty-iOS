@@ -31,6 +31,22 @@ final class CattyTests: XCTestCase {
         _ = try await client.reply(to: "问", endpoint: endpoint, model: "m", sharedExcerpt: "selected-only")
     }
 
+    func testModelListAndEffort() async throws {
+        let client = CattyClient { request in
+            if request.httpMethod == "GET" {
+                XCTAssertEqual(request.url?.path, "/v1/models")
+                return (Data(#"{"data":[{"id":"model-2"},{"id":"model-1"},{"id":"model-2"},{"id":""}]}"#.utf8), 200)
+            }
+            let body = try XCTUnwrap(request.httpBody)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            XCTAssertEqual(json["reasoning_effort"] as? String, "medium")
+            return (Data(#"{"choices":[{"message":{"content":"OK"}}]}"#.utf8), 200)
+        }
+        let names = try await client.models(endpoint: endpoint + "chat/completions")
+        XCTAssertEqual(names, ["model-1", "model-2"])
+        _ = try await client.reply(to: "问", endpoint: endpoint, model: names[0], reasoningEffort: .medium)
+    }
+
     func testEndpointValidation() throws {
         let url = try CattyClient.url(endpoint + "chat/completions")
         XCTAssertEqual(url.path, "/v1/chat/completions")

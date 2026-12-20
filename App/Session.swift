@@ -29,6 +29,10 @@ import NetcattyCore
         terminal = SessionTerminal(frame: .zero, font: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
         terminal.session = self
         terminal.inputAccessoryView = nil
+        terminal.changeScrollback(10_000)
+        terminal.selectionHandleColor = .systemOrange
+        terminal.selectedTextForegroundColor = .black
+        terminal.selectedTextBackgroundColor = UIColor(red: 1, green: 0.8, blue: 0.66, alpha: 1)
         terminal.caretColor = UIColor(red: 0.76, green: 0.36, blue: 0.22, alpha: 1)
         terminal.terminalDelegate = bridge
         bridge.emit = { [weak self] input in

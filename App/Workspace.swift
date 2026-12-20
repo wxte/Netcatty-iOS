@@ -160,7 +160,10 @@ final class Workspace {
     func close(_ session: Session) {
         guard let index = sessions.firstIndex(where: { $0.id == session.id }) else { return }
         if let chat = chats.removeValue(forKey: session.id), pending === chat { cancel() }
-        if chatTarget == session.id { dismissChat(); chatTarget = nil }
+        if chatTarget == session.id {
+            if chatPresented { dismissChat() }
+            chatTarget = nil
+        }
         session.dispose()
         sessions.removeAll { $0.id == session.id }
         if selection == session.id {
@@ -208,7 +211,9 @@ final class Workspace {
 
     func configure(_ settings: AISettings) throws {
         _ = try CattyClient.url(settings.endpoint)
-        guard !settings.model.isEmpty else { throw CattyError.configuration }
+        guard !settings.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              settings.model.utf8.count <= 512, settings.model.rangeOfCharacter(from: .controlCharacters) == nil,
+              settings.key.rangeOfCharacter(from: .controlCharacters) == nil else { throw CattyError.configuration }
         try Vault.save(settings, as: "ai")
         if settings.endpoint != ai.endpoint || settings.key != ai.key {
             cancel()
@@ -259,7 +264,7 @@ final class Workspace {
                 }
                 let answer = try await CattyClient().reply(to: question, history: history,
                     endpoint: settings.endpoint, model: settings.model, apiKey: settings.key, sharedExcerpt: excerpt,
-                    progress: settings.streaming == false ? nil : progress)
+                    reasoningEffort: settings.reasoningEffort, progress: settings.streaming == false ? nil : progress)
                 guard !Task.isCancelled, requestID == token, pending === chat else { return }
                 chat.partial = ""
                 chat.history.append(ChatMessage(.assistant, answer))

@@ -8,7 +8,12 @@ public struct RemoteItem: Identifiable, Sendable {
     public let directory: Bool
     public let size: UInt64?
 
-    public init(name: String, directory: Bool, size: UInt64?) {
+    public let mode: UInt32?
+    public let regular: Bool
+
+    public init(name: String, directory: Bool, size: UInt64?, mode: UInt32? = nil, regular: Bool = true) {
+        self.mode = mode
+        self.regular = regular && !directory
         self.name = name
         self.directory = directory
         self.size = size
@@ -18,9 +23,11 @@ public struct RemoteItem: Identifiable, Sendable {
 public typealias FileProgress = @Sendable (_ completed: UInt64, _ total: UInt64?) async -> Void
 
 public enum FileFailure: LocalizedError {
-    case name, incomplete, tooLarge, duplicate, notText, changed
+    case name, incomplete, tooLarge, duplicate, notText, changed, treeLimit, special
     public var errorDescription: String? {
         switch self {
+        case .treeLimit: return "目录超过 32 层或 10,000 项，请分批复制。"
+        case .special: return "无法复制符号链接、特殊文件或指向自身的目录。"
         case .name: return "文件名无效"
         case .incomplete: return "远端文件大小已变化，请刷新后重试"
         case .tooLarge: return "文件超过本机可用空间"
@@ -74,14 +81,30 @@ extension Connection {
             let pages = try await sftp.listDirectory(atPath: absolute)
             var items = [RemoteItem]()
             for entry in pages.flatMap(\.components) where RemotePath.valid(entry.filename) {
-                let directory = entry.attributes.permissions.map { ($0 & 0o170000) == 0o040000 }
-                    ?? entry.longname.hasPrefix("d")
-                items.append(RemoteItem(name: entry.filename, directory: directory, size: entry.attributes.size))
+                let kind = (entry.attributes.permissions ?? 0) & 0o170000
+                let directory = kind == 0 ? entry.longname.hasPrefix("d") : kind == 0o040000
+                let regular = kind == 0 ? entry.longname.hasPrefix("-") || entry.longname.isEmpty : kind == 0o100000
+                items.append(RemoteItem(name: entry.filename, directory: directory, size: entry.attributes.size,
+                                        mode: entry.attributes.permissions.map { $0 & 0o7777 }, regular: regular))
             }
             return (absolute, items.sorted { a, b in
                 if a.directory != b.directory { return a.directory }
                 return a.name.localizedStandardCompare(b.name) == .orderedAscending
             })
+        }
+    }
+
+    public func setMode(_ mode: UInt32, item: RemoteItem, at path: String) async throws {
+        guard mode <= 0o777, let original = item.mode, original <= 0o777,
+              item.directory || item.regular else { throw FileFailure.changed }
+        let target = try RemotePath.child(item.name, of: path)
+        try await transfer { sftp in
+            let actual = try await sftp.getRealPath(atPath: target)
+            guard target == actual else { throw FileFailure.changed }
+            var attributes = SFTPFileAttributes()
+            attributes.permissions = mode
+            try Task.checkCancellation()
+            try await sftp.setAttributes(at: target, to: attributes)
         }
     }
 
