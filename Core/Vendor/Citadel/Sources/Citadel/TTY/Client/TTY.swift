@@ -175,6 +175,90 @@ extension SSHClient {
         public let exitCode: Int
     }
 
+    private struct BoundedExecState: Sendable {
+        var channel: Channel?
+        var bytes = ByteBuffer()
+        var exitCode: Int?
+        var finished = false
+    }
+
+    /// Runs one exec request with a deadline covering both channel setup and output.
+    /// Exit status is returned alongside the merged stdout/stderr, including on failure.
+    public func executeBoundedCommand(
+        _ command: String, maxResponseSize: Int, timeout: Int
+    ) async throws -> (exitCode: Int, output: ByteBuffer) {
+        try Task.checkCancellation()
+        guard timeout > 0 else { throw URLError(.timedOut) }
+        guard maxResponseSize >= 0 else { throw CitadelError.commandOutputTooLarge }
+        typealias Response = (exitCode: Int, output: ByteBuffer)
+        let loop = eventLoop
+        let state = NIOLoopBoundBox.makeBoxSendingValue(BoundedExecState(), eventLoop: loop)
+        let done = loop.makePromise(of: Response.self)
+
+        // All events, including cancellation, are serialized on this child's event loop.
+        // Never wait for a peer to acknowledge CLOSE before waking the caller.
+        @Sendable func finish(_ result: Result<Response, Error>) {
+            guard !state.value.finished else { return }
+            state.value.finished = true
+            let child = state.value.channel
+            state.value.channel = nil
+            if case .failure = result {
+                // A slow peer can retain the handler until the CLOSE handshake completes.
+                state.value.bytes = ByteBuffer()
+                child?.close(promise: nil)
+            }
+            done.completeWith(result)
+        }
+        let deadline = loop.scheduleTask(in: .seconds(Int64(timeout))) {
+            finish(.failure(URLError(.timedOut)))
+        }
+        defer { deadline.cancel() }
+        let handler = ExecCommandHandler(logger: logger) { _, event in
+            guard !state.value.finished else { return }
+            switch event {
+            case .stdout(let bytes), .stderr(let bytes):
+                guard bytes.readableBytes <= maxResponseSize - state.value.bytes.readableBytes else {
+                    finish(.failure(CitadelError.commandOutputTooLarge))
+                    return
+                }
+                state.value.bytes.writeImmutableBuffer(bytes)
+            case .exit(let status):
+                // SSH may deliver the status before the final output bytes.
+                state.value.exitCode = status
+            case .eof(let error):
+                if let error { finish(.failure(error)) }
+                else if let status = state.value.exitCode { finish(.success((status, state.value.bytes))) }
+                else { finish(.failure(SSHExecError.commandExecFailed)) }
+            case .channelSuccess:
+                break
+            }
+        }
+
+        return try await withTaskCancellationHandler {
+            loop.execute { [sshHandler = session.sshHandler] in
+                guard !state.value.finished else { return }
+                let opened = loop.makePromise(of: Channel.self)
+                sshHandler.value.createChannel(opened) { child, _ in
+                    guard !state.value.finished else { return loop.makeFailedFuture(CancellationError()) }
+                    state.value.channel = child
+                    return child.pipeline.addHandler(handler)
+                }
+                opened.futureResult.whenComplete { result in
+                    guard !state.value.finished else { return }
+                    switch result {
+                    case .failure(let error): finish(.failure(error))
+                    case .success(let child):
+                        let request = SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true)
+                        child.triggerUserOutboundEvent(request).whenFailure { finish(.failure($0)) }
+                    }
+                }
+            }
+            return try await done.futureResult.get()
+        } onCancel: {
+            loop.execute { finish(.failure(CancellationError())) }
+        }
+    }
+
     /// Executes a command on the remote server and returns its output as a single buffer
     /// - Parameters:
     ///   - command: The command to execute on the remote server

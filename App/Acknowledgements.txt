@@ -2,7 +2,7 @@ Netcatty for iOS · GPL-3.0-or-later
 Source: https://github.com/wxte/Netcatty-iOS
 App icon: Netcatty Mobile (GPL-3.0-or-later)
 
-Brand mark: binaricat/Netcatty, public/logo.svg (GPL-3.0-or-later)
+Brand mark and Catty turn design: binaricat/Netcatty, public/logo.svg and infrastructure/ai/harness (GPL-3.0-or-later)
 https://github.com/binaricat/Netcatty/tree/de311c138e764ae40756b285c905b1ede93f0648
 
 SwiftTerm 1.99.6

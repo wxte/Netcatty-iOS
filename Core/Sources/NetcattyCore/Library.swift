@@ -425,7 +425,7 @@ enum VaultArchive {
         let box = try AES.GCM.seal(raw, using: key)
         var meta: [String: Any] = [
             "version": version, "updatedAt": Int(Date().timeIntervalSince1970 * 1000),
-            "deviceId": device, "deviceName": "Netcatty iOS", "appVersion": "0.4.0",
+            "deviceId": device, "deviceName": "Netcatty iOS", "appVersion": "0.4.1",
             "algorithm": "AES-256-GCM", "kdf": "PBKDF2", "kdfIterations": 600_000,
             "salt": salt.base64EncodedString(), "iv": Data(box.nonce).base64EncodedString()
         ]

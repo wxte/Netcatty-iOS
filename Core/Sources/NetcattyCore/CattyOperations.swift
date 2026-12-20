@@ -15,6 +15,7 @@ public enum CattyMode: String, CaseIterable, Codable, Sendable {
 
 public enum CattyOperation: Sendable, Equatable {
     case inspect(SystemPanel)
+    case diagnostic(CattyDiagnostic)
     case restartContainer(String)
 
     public var isChange: Bool {
@@ -25,6 +26,7 @@ public enum CattyOperation: Sendable, Equatable {
     public var title: String {
         switch self {
         case .inspect(let panel): return "读取" + panel.rawValue
+        case .diagnostic(let query): return query.title
         case .restartContainer(let id): return "重启 Docker 容器 " + id
         }
     }
@@ -47,6 +49,9 @@ public enum CattyOperation: Sendable, Equatable {
         case "inspect":
             guard let key = args["panel"], let panel = panels[key] else { return nil }
             return .inspect(panel)
+        case "terminal_execute":
+            guard let text = args["command"], let query = CattyDiagnostic(text, observed: known) else { return nil }
+            return .diagnostic(query)
         case "restart_container":
             guard mode.permitsChanges, let id = args["id"], validID(id), known.contains(id) else { return nil }
             return .restartContainer(id)
@@ -64,6 +69,7 @@ public enum CattyOperation: Sendable, Equatable {
         guard mode != .suggest else { return [] }
         var tools = [define("inspect", "读取服务器的一个面板。", "panel",
                             ["type": "string", "enum": panels.keys.sorted()])]
+        tools.append(define("terminal_execute", CattyDiagnostic.description, "command", ["type": "string"]))
         if mode.permitsChanges {
             tools.append(define("restart_container", "仅当用户明确要求重启指定容器时，在本轮读取容器列表后申请确认。", "id",
                                 ["type": "string", "pattern": "^[a-f0-9]{12}$"]))
@@ -74,18 +80,32 @@ public enum CattyOperation: Sendable, Equatable {
 
 extension Connection {
     @available(macOS 15, *)
-    public func performCatty(_ operation: CattyOperation) async throws -> String {
+    public func performCatty(_ operation: CattyOperation, timeout: Int = 30) async throws -> String {
         try Task.checkCancellation()
+        let command: String
+        let limit: Int
         switch operation {
         case let .inspect(panel):
             guard CattyOperation.panels.values.contains(panel) else { throw CattyError.invalidReply }
-            return try await inspect(panel)
+            command = panel.query
+            limit = 384_000
+        case let .diagnostic(query):
+            command = query.command
+            limit = 384_000
         case let .restartContainer(id):
             guard CattyOperation.validID(id),
-                  let command = SystemPanel.containers.command(for: "重启", row: id) else { throw CattyError.invalidReply }
-            let output = try await client.executeCommand(command, maxResponseSize: 8192, mergeStreams: true)
+                  let restart = SystemPanel.containers.command(for: "重启", row: id) else { throw CattyError.invalidReply }
+            command = restart
+            limit = 8192
+        }
+        do {
+            let result = try await client.executeBoundedCommand(command, maxResponseSize: limit, timeout: timeout)
             try Task.checkCancellation()
-            return String(decoding: output.readableBytesView, as: UTF8.self)
+            return "退出码：\(result.exitCode)\n" + String(decoding: result.output.readableBytesView, as: UTF8.self)
+        } catch {
+            try Task.checkCancellation()
+            if (error as? URLError)?.code == .timedOut { throw CattyError.timeout }
+            throw error
         }
     }
 }
@@ -98,12 +118,18 @@ public struct CattyStep: Identifiable, Codable, Sendable {
     public let title: String
     public var state: State
     public var preview: String?
+    public var command: String?
     public var changesServer: Bool
     public init(_ op: CattyOperation, confirming: Bool, label: String? = nil) {
         id = UUID()
         title = label ?? op.title
         state = confirming ? .confirming : .running
         changesServer = op.isChange
+        switch op {
+        case let .diagnostic(value): command = value.command
+        case let .inspect(panel): command = panel.query
+        case let .restartContainer(id): command = SystemPanel.containers.command(for: "重启", row: id)
+        }
     }
 }
 

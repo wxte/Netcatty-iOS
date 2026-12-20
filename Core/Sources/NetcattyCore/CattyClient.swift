@@ -78,7 +78,7 @@ public struct CattyClient: Sendable {
             }
             return .complete(try stream.finish())
         }
-        guard (200..<300).contains(code) || code == 400 || code == 422 else { return .body(Data(), code) }
+        guard (200..<300).contains(code) || code == 400 || code == 404 || code == 422 else { return .body(Data(), code) }
         var data = Data()
         for try await byte in bytes {
             if data.count >= 4_194_304 { throw CattyError.invalidReply }

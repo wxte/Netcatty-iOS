@@ -90,118 +90,243 @@ private struct ChatBody: View {
         }.accessibilityLabel("预览终端选区或服务器状态").disabled(working || sampling || chat.excerpt != nil)
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            ScrollViewReader { reader in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 20) {
-                        if chat.history.isEmpty {
-                            VStack(alignment: .leading, spacing: 14) {
-                                Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(Color.clay)
-                                Text(model.chatSession == nil ? "有什么想问的？" : "想检查什么？").font(.title2.bold())
-                                Text("在 SSH 会话中开启自动模式，发送“检查下服务器”即可巡检。也可以用自动任务，选择多台主机一起检查。")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                                if model.ai.model.isEmpty {
-                                    Button("配置 Catty", action: configure).buttonStyle(.borderedProminent)
-                                }
-                            }.padding(.vertical, 30)
-                        }
-                        ForEach(chat.history) { message in
-                            if message.role == .user {
-                                Text(verbatim: message.content).textSelection(.enabled)
-                                    .padding(13).background(Color.clay.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
-                                    .frame(maxWidth: .infinity, alignment: .trailing)
-                            } else {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Label("Catty", systemImage: "sparkles").font(.footnote.bold()).foregroundStyle(Color.clay)
-                                    if let steps = message.steps { CattySteps(steps: steps) }
-                                    CattyAnswer(answer: message.content, chat: chat)
-                                    Button("复制回答", systemImage: "doc.on.doc") {
-                                        UIPasteboard.general.string = message.content
-                                    }.font(.caption).accessibilityIdentifier("catty.copyAnswer")
-                                }
+    private var ssh: Session? {
+        guard let session = model.chatSession, session.state == .online, session.connection != nil else { return nil }
+        return session
+    }
+
+    private var intro: String {
+        guard ssh != nil else {
+            return "这里可以直接提问。要检查服务器，请从左上角选择在线 SSH 会话，再开启自主排查。"
+        }
+        switch chat.mode {
+        case .automatic:
+            return "直接问“服务器为什么变慢了？”Catty 会在这台主机上逐步查询，根据结果选择下一步，最后汇总发现。"
+        case .readOnly:
+            return "直接描述现象，Catty 会自动读取这台主机上的相关信息并分析原因。"
+        case .confirm:
+            return "告诉 Catty 要检查什么。每一步都会先列出操作，等你确认后再继续。"
+        case .suggest:
+            return "当前只提供建议。开启自主排查后，问一次就能连续检查这台主机，不需要手动输入命令。"
+        }
+    }
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(Color.clay)
+            Text(ssh == nil ? "有什么想问的？" : "想检查什么？").font(.title2.bold())
+            Text(intro).font(.subheadline).foregroundStyle(.secondary)
+            if model.ai.model.isEmpty {
+                Button("配置 Catty", action: configure).buttonStyle(.borderedProminent)
+            } else if ssh != nil && chat.mode == .automatic {
+                Button("开始排查服务器", systemImage: "play.fill") {
+                    guard chat.draft.isEmpty, chat.excerpt == nil, model.pending == nil, ssh != nil else { return }
+                    typing = false
+                    model.ask(chat, taskPrompt: "检查下服务器")
+                }.buttonStyle(.bordered).disabled(!chat.draft.isEmpty || chat.excerpt != nil || model.pending != nil)
+            }
+        }.padding(.vertical, 24)
+    }
+
+    private var messages: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    if chat.history.isEmpty { welcome }
+                    ForEach(chat.history) { message in
+                        if message.role == .user {
+                            Text(verbatim: message.content).textSelection(.enabled)
+                                .padding(13).background(Color.clay.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        } else {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label("Catty", systemImage: "sparkles").font(.footnote.bold()).foregroundStyle(Color.clay)
+                                if let steps = message.steps { CattySteps(steps: steps) }
+                                CattyAnswer(answer: message.content, chat: chat)
+                                Button("复制回答", systemImage: "doc.on.doc") {
+                                    UIPasteboard.general.string = message.content
+                                }.font(.caption).accessibilityIdentifier("catty.copyAnswer")
                             }
                         }
-                        if working {
-                            CattySteps(steps: chat.steps)
-                            if !chat.partial.isEmpty { Text(verbatim: chat.partial).lineSpacing(4) }
-                            ProgressView(chat.steps.last?.state == .confirming ? "等你确认" : (chat.steps.isEmpty ? "正在分析…" : "正在处理第 \(chat.steps.count) 步…")).font(.footnote)
-                        }
-                        if let issue = chat.problem { Text(issue).font(.footnote).foregroundStyle(.red) }
-                        Color.clear.frame(height: 1).id("end")
-                    }.padding()
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: chat.steps.count) { reader.scrollTo("end", anchor: .bottom) }
-                .onChange(of: chat.partial) { reader.scrollTo("end", anchor: .bottom) }
-                .onChange(of: chat.history.last?.id, initial: true) { reader.scrollTo("end", anchor: .bottom) }
-            }
-            if chat.excerpt != nil {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Text("本次附带的终端内容，请先删去敏感信息").font(.caption)
-                        Spacer()
-                        Button("移除") { chat.excerpt = nil }.font(.caption)
                     }
-                    TextEditor(text: Binding(get: { chat.excerpt ?? "" }, set: { chat.excerpt = String($0.prefix(8000)) }))
-                        .frame(height: 104).font(.caption.monospaced())
-                        .autocorrectionDisabled().textInputAutocapitalization(.never)
-                }.padding(.horizontal)
-            }
-            if let pending = model.pending, pending !== chat {
-                Button("查看进行中的任务", systemImage: "arrow.right.circle") { model.showPending() }
-                    .font(.footnote).padding(.vertical, 5)
-            }
-            if !working {
-                HStack {
-                    Button("自动任务", systemImage: "checklist") { composing = true }
-                        .accessibilityIdentifier("catty.tasks")
-                        .disabled(model.pending != nil || chat.excerpt != nil)
-                    Spacer(minLength: 6)
-                    if let session = model.chatSession, session.connection != nil {
-                        CattyAccess(chat: chat, session: session)
-                    }
-                }
-                .font(.footnote.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 6)
-            } else if let session = model.chatSession, chat.steps.last?.state == .confirming {
-                CattyAccess(chat: chat, session: session).padding(.horizontal, 16)
-            }
-            if !model.ai.model.isEmpty {
-                Menu {
-                    ForEach(model.ai.models ?? [model.ai.model], id: \.self) { name in
-                        Button(name) {
-                            var next = model.ai
-                            next.model = name
-                            do { try model.configure(next) } catch { chat.problem = error.localizedDescription }
+                    if working {
+                        CattySteps(steps: chat.steps)
+                        if !chat.partial.isEmpty { Text(verbatim: chat.partial).lineSpacing(4) }
+                        if let session = model.chatSession, let step = chat.steps.last, step.state == .confirming {
+                            CattyApproval(chat: chat, session: session, step: step)
                         }
                     }
-                    Button("管理模型", action: configure)
-                } label: {
-                    Label(model.ai.model, systemImage: "chevron.up.chevron.down").font(.caption).lineLimit(1)
-                }.disabled(model.pending != nil).padding(.vertical, 4)
+                    if let issue = chat.problem { Text(issue).font(.footnote).foregroundStyle(.red) }
+                    Color.clear.frame(height: 1).id("end")
+                }.padding()
             }
-            HStack(alignment: .bottom, spacing: 12) {
-                if let session = model.chatSession { attachments(session) }
-                TextField("询问 Catty", text: $chat.draft, axis: .vertical)
-                    .focused($typing).lineLimit(1...6).padding(.vertical, 9)
-                    .disabled(working)
-                if working {
-                    Button { model.cancel() } label: { Image(systemName: "stop.circle.fill").font(.title) }
-                        .accessibilityLabel("停止")
-                } else {
-                    Button {
-                        typing = false
-                        if model.ai.model.isEmpty { configure() }
-                        else { model.ask(chat) }
-                    } label: { Image(systemName: "arrow.up.circle.fill").font(.title) }
-                        .accessibilityLabel("发送")
-                        .disabled(sampling || model.pending != nil || chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: chat.steps.count) { reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: chat.steps.last?.state) { reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: chat.partial) { reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: chat.problem) { reader.scrollTo("end", anchor: .bottom) }
+            .onChange(of: chat.history.last?.id, initial: true) {
+                if !chat.history.isEmpty { reader.scrollTo("end", anchor: .bottom) }
             }
-            .padding(.horizontal, 13).padding(.vertical, 7)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
-            .padding(.horizontal, 12).padding(.vertical, 9)
         }
+    }
+
+    private var modelPicker: some View {
+        Menu {
+            ForEach(model.ai.models ?? [model.ai.model], id: \.self) { name in
+                Button(name) {
+                    var next = model.ai
+                    next.model = name
+                    do { try model.configure(next) } catch { chat.problem = error.localizedDescription }
+                }
+            }
+            Button("管理模型", action: configure)
+        } label: {
+            HStack(spacing: 3) {
+                Text(verbatim: model.ai.model).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+            }.frame(minHeight: 32)
+        }.disabled(model.pending != nil)
+    }
+
+    private var sessionLabel: String {
+        guard let session = model.chatSession else { return "独立对话" }
+        if ssh != nil { return session.host.name + " · " + session.host.user + "@" + session.host.endpoint }
+        return session.host.name + " · " + session.state.rawValue
+    }
+
+    private var controls: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if let ssh {
+                    CattyAccess(chat: chat, session: ssh)
+                } else {
+                    Label(CattyMode.suggest.displayName, systemImage: "text.bubble").foregroundStyle(.secondary)
+                        .accessibilityIdentifier("catty.mode")
+                }
+                Spacer(minLength: 0)
+                Button { typing = false; composing = true } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Label("自选任务", systemImage: "checklist").fixedSize()
+                        Image(systemName: "checklist")
+                    }
+                    .frame(minWidth: 40, minHeight: 44).contentShape(Rectangle())
+                }
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("自动任务，自选主机和检查项")
+                .accessibilityIdentifier("catty.tasks")
+                .disabled(model.pending != nil || chat.excerpt != nil)
+            }.font(.footnote.weight(.medium))
+            if model.chatSession != nil || !model.ai.model.isEmpty {
+                HStack(spacing: 10) {
+                    Text(verbatim: sessionLabel).lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(.secondary).accessibilityIdentifier("catty.target")
+                    Spacer(minLength: 0)
+                    if !model.ai.model.isEmpty { modelPicker }
+                }.font(.caption)
+            }
+        }.padding(.horizontal, 16)
+    }
+
+    private var composer: some View {
+        HStack(alignment: .bottom, spacing: 9) {
+            if let session = model.chatSession { attachments(session) }
+            TextField(ssh != nil && chat.mode == .automatic ? "描述要排查的问题" : "询问 Catty",
+                      text: $chat.draft, axis: .vertical)
+                .focused($typing).lineLimit(1...5).padding(.vertical, 9)
+                .accessibilityIdentifier("catty.prompt")
+            Button {
+                typing = false
+                if model.ai.model.isEmpty { configure() }
+                else { model.ask(chat) }
+            } label: {
+                Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("发送")
+            .accessibilityIdentifier("catty.send")
+            .disabled(sampling || model.pending != nil || chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .padding(.leading, 12).padding(.trailing, 5).padding(.vertical, 4)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
+        .padding(.horizontal, 12).padding(.bottom, 9)
+    }
+
+    private var progress: String {
+        let n = chat.steps.count
+        if !chat.partial.isEmpty { return "正在整理回答" }
+        if let total = chat.workflowTotal {
+            if n == total && chat.steps.last?.state != .running { return "正在汇总 \(n) 项检查" }
+            return "自选任务 · \(n) / \(total) 步"
+        }
+        guard let last = chat.steps.last else {
+            return ssh != nil && chat.mode == .automatic ? "正在分析问题，选择诊断步骤" : "正在分析问题"
+        }
+        switch last.state {
+        case .confirming: return "第 \(n) 步 · 等待确认"
+        case .running: return "第 \(n) 步 · 执行中"
+        case .done: return "第 \(n) 步完成 · 正在分析结果"
+        case .declined: return "已拒绝第 \(n) 步"
+        case .failed: return "第 \(n) 步失败 · 正在分析原因"
+        case .stopped: return "已停止"
+        }
+    }
+
+    private var running: some View {
+        HStack(spacing: 10) {
+            if chat.steps.last?.state == .confirming {
+                Image(systemName: "hand.raised.fill").foregroundStyle(Color.orange)
+            } else { ProgressView().controlSize(.small) }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(progress).font(.footnote.bold()).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("catty.progress")
+                if chat.workflowTotal == nil {
+                    Text(verbatim: (ssh == nil ? CattyMode.suggest : chat.mode).displayName + " · " + sessionLabel)
+                        .lineLimit(2).truncationMode(.middle).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Button {
+                guard model.pending === chat else { return }
+                model.cancel()
+            } label: {
+                ViewThatFits(in: .horizontal) {
+                    Label("停止", systemImage: "stop.circle.fill").fixedSize()
+                    Image(systemName: "stop.circle.fill").font(.title2)
+                }
+            }
+            .buttonStyle(.bordered).tint(.red).layoutPriority(1).accessibilityLabel("停止")
+            .accessibilityIdentifier("catty.stop")
+        }.padding(.horizontal, 16).padding(.vertical, 12)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            messages
+            Divider()
+            if working {
+                running
+            } else {
+                if chat.excerpt != nil {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text("本次附带的终端内容，请先删去敏感信息").font(.caption)
+                            Spacer()
+                            Button("移除") { chat.excerpt = nil }.font(.caption)
+                        }
+                        TextEditor(text: Binding(get: { chat.excerpt ?? "" }, set: { chat.excerpt = String($0.prefix(8000)) }))
+                            .frame(height: 104).font(.caption.monospaced())
+                            .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    }.padding(.horizontal)
+                }
+                if let pending = model.pending, pending !== chat {
+                    Button("查看进行中的任务", systemImage: "arrow.right.circle") { model.showPending() }
+                        .font(.footnote).padding(.vertical, 5)
+                }
+                controls
+                composer
+            }
+        }
+        .onChange(of: working) { _, active in if active { typing = false } }
         .sheet(isPresented: $composing) { TaskComposer(chat: chat) }
     }
 }
@@ -232,6 +357,8 @@ struct SettingsScreen: View {
                 NavigationLink { ModelEditor(settings: model.ai) } label: {
                     LabeledContent("Catty 模型", value: model.ai.model.isEmpty ? "未配置" : model.ai.model)
                 }
+                NavigationLink("Catty 排查设置") { CattyLimits() }
+                    .accessibilityIdentifier("catty.limits")
                 Toggle("自动保存本机对话", isOn: $autoSave)
             } footer: { Text("兼容 Chat Completions。可在 SSH 对话中选择执行权限。聊天记录和密钥保存在本机，不加入云同步。") }
             Section {

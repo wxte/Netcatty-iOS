@@ -1,5 +1,5 @@
 import Foundation
-import NetcattyCore
+@testable import NetcattyCore
 import NIOCore
 @testable import Citadel
 if CommandLine.arguments.dropFirst().first == "interop" {
@@ -239,16 +239,75 @@ print("Dual-panel transfer, UTF-8 editing and readback passed")
 await concurrent.close()
 print("Concurrent SFTP sessions passed")
 let (stream, stdin) = AsyncStream.makeStream(of:TerminalInput.self)
+let (ready, shellStarted) = AsyncStream.makeStream(of: Void.self)
 var outputBytes = [UInt8]()
-do {
+let interactive = Task {
+    defer { shellStarted.finish() }
     try await c.shell(cols: 80, rows: 24, inputs:stream) {
         stdin.yield(.size(91, 37))
-        stdin.yield(.bytes(Array("Hello-Netcatty\n".utf8)))
+        shellStarted.yield(())
     } receive: { bytes in outputBytes.append(contentsOf:bytes) }
-} catch { print("PTY closed",error) }
+}
+var started = ready.makeAsyncIterator()
+guard await started.next() != nil else { fatalError("PTY did not start") }
+
+// Keep the interactive channel open on the same connection throughout these checks.
+func expectExecChannels(_ connection: Connection, opened: Int, closed: Int) async throws {
+    for _ in 0..<40 {
+        let status = try await connection.performCatty(.inspect(.compose), timeout: 3)
+        if status == "退出码：0\nopened=\(opened) closed=\(closed)\n" { return }
+        try await Task.sleep(for: .milliseconds(25))
+    }
+    fatalError("Unexpected exec channel lifecycle")
+}
+let diagnostic = CattyDiagnostic("uptime", observed: [])!
+let failed = try await c.performCatty(.diagnostic(diagnostic), timeout: 4)
+precondition(failed.hasPrefix("退出码：7\n") && failed.contains("fixture-output") && failed.contains("fixture-error"))
+print("Catty nonzero exit status and merged output passed")
+do {
+    _ = try await c.performCatty(.diagnostic(CattyDiagnostic("date -u", observed: [])!), timeout: 4)
+    fatalError("Missing exit status was interpreted as success")
+} catch SSHExecError.commandExecFailed {}
+print("Catty missing exit status rejected")
+do {
+    _ = try await c.performCatty(.diagnostic(CattyDiagnostic("nproc", observed: [])!), timeout: 4)
+    fatalError("Combined stdout/stderr limit was ignored")
+} catch CitadelError.commandOutputTooLarge {}
+print("Catty combined stdout/stderr limit passed")
+do {
+    _ = try await c.performCatty(.inspect(.images), timeout: 0)
+    fatalError("An expired command was accepted")
+} catch CattyError.timeout {}
+let cancelledBeforeStart = Task {
+    withUnsafeCurrentTask { $0?.cancel() }
+    return try await c.performCatty(.inspect(.images), timeout: 3)
+}
+do {
+    _ = try await cancelledBeforeStart.value
+    fatalError("An already cancelled command was accepted")
+} catch is CancellationError {}
+try await expectExecChannels(c, opened: 0, closed: 0)
+let began = ContinuousClock.now
+do {
+    _ = try await c.performCatty(.inspect(.images), timeout: 1)
+    fatalError("A blocked command did not time out")
+} catch CattyError.timeout {}
+precondition(began.duration(to: .now) < .seconds(5))
+try await expectExecChannels(c, opened: 1, closed: 1)
+let blocked = Task { try await c.performCatty(.inspect(.images), timeout: 10) }
+try await expectExecChannels(c, opened: 2, closed: 1)
+blocked.cancel()
+do {
+    _ = try await blocked.value
+    fatalError("A cancelled command completed")
+} catch is CancellationError {}
+try await expectExecChannels(c, opened: 2, closed: 2)
+print("Catty timeout and cancellation before execution and with peer-observed close passed")
+stdin.yield(.bytes(Array("Hello-Netcatty\n".utf8)))
+try await interactive.value
 let value = String(decoding:outputBytes,as:UTF8.self)
 precondition(value.contains("RECEIVED-Hello-Netcatty"))
-print("PTY resize, input and echo passed")
+print("PTY resize, input and echo after cancelled exec channels passed")
 await c.close()
 var target = host
 target.id = UUID()

@@ -18,14 +18,43 @@ class Server(asyncssh.SSHServer):
     def validate_password(self, username, p):
         return username == 'tester' and p == password
 
+exec_channels = {'opened': 0, 'closed': 0}
+
 async def echo(proc):
     if proc.command is not None:
         # Match only the app's built-in queries. The fixture never executes commands.
-        if proc.command == 'df -hP':
+        if proc.command.startswith('docker image ls --format '):
+            exec_channels['opened'] += 1
+            # Only the client can finish this command. Observe the actual SSH CLOSE.
+            await proc.wait_closed()
+            exec_channels['closed'] += 1
+            return
+        elif proc.command == 'docker compose ls':
+            proc.stdout.write('opened={opened} closed={closed}\n'.format(**exec_channels))
+            proc.exit(0)
+            return
+        elif proc.command == 'uptime':
+            proc.stdout.write('fixture-output\n')
+            proc.stderr.write('fixture-error\n')
+            proc.exit(7)
+            return
+        elif proc.command == 'date -u':
+            proc.stdout.write('incomplete\n')
+            proc.close()  # Missing exit-status must not become a successful result.
+            return
+        elif proc.command == 'nproc':
+            # Cross the total response cap without exceeding the transport's packet limit.
+            for _ in range(24):
+                proc.stdout.write('x' * 16_000)
+                await proc.stdout.drain()
+            proc.stderr.write('!')
+            proc.exit(0)
+            return
+        elif proc.command == 'df -hP':
             name = 'read'
         elif "printf 'uptime='" in proc.command:
             name = 'overview'
-        elif 'ps -eo pid=' in proc.command:
+        elif 'ps -eo pid=' in proc.command or proc.command == 'ps -eo pid,pcpu,pmem,comm --sort=-pcpu | head -n 10':
             name = 'processes'
         elif 'systemctl --no-pager' in proc.command:
             name = 'services'

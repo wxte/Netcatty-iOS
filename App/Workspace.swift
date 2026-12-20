@@ -9,6 +9,7 @@ final class Conversation: Identifiable {
     var partial = ""
     var mode = CattyMode.suggest
     var steps: [CattyStep] = []
+    var workflowTotal: Int?
     @ObservationIgnored var decision: CheckedContinuation<Bool, Never>?
     var excerpt: String?
     var problem: String?
@@ -129,6 +130,7 @@ final class Workspace {
                     let steps: [CattyStep] = CattyWorkflow.Template.health.panels.map { panel in
                         var step = CattyStep(.inspect(panel), confirming: false)
                         step.state = .done
+                        step.preview = "模拟数据"
                         return step
                     }
                     general.history = [
@@ -355,7 +357,7 @@ final class Workspace {
     }
 
     private func runTool(_ op: CattyOperation, chat: Conversation, token: UUID, mode: CattyMode,
-                         session: Session, link: Connection, label: String? = nil) async throws -> String? {
+                         session: Session, link: Connection, timeout: Int, label: String? = nil) async throws -> String? {
         func check() throws {
             try Task.checkCancellation()
             guard requestID == token, pending === chat, (label != nil || chats[session.id] === chat),
@@ -386,16 +388,22 @@ final class Workspace {
             chat.steps[index].state = .running
         }
         do {
-            let value = try await link.performCatty(op)
+            let value = try await link.performCatty(op, timeout: timeout)
             try check()
             chat.steps[index].preview = CattyPrivacy.redact(String(value.prefix(6000)),
                 identities: [session.host.address, session.host.label])
-            chat.steps[index].state = .done
+            chat.steps[index].state = value.hasPrefix("退出码：") && !value.hasPrefix("退出码：0\n") ? .failed : .done
+            reminders.detail = "已执行 \(index + 1) 步 · 分析中"
+            refresh()
             return value
         } catch {
             try check()
             chat.steps[index].state = .failed
-            if !op.isChange { return "读取失败，系统工具可能不可用，不能据此判断状态。" }
+            if !op.isChange {
+                let message = (error as? CattyError) == .timeout ? "本步等待超时，已停止读取。请换一种方法。" : "读取失败，系统工具可能不可用，不能据此判断状态。"
+                chat.steps[index].preview = message
+                return message
+            }
             throw CattyRunError.operation
         }
     }
@@ -413,6 +421,10 @@ final class Workspace {
         }
         guard self.chat === chat, !question.isEmpty, pending == nil, !ai.model.isEmpty else { return }
         let token = UUID()
+        let defaults = UserDefaults.standard
+        let limit = min(30, max(2, defaults.object(forKey: "catty.maxIterations") as? Int ?? 12))
+        let timeout = min(120, max(5, defaults.object(forKey: "catty.timeout") as? Int ?? 30))
+        chat.workflowTotal = workflow?.steps.count
         requestID = token
         chat.partial = ""
         let settings = ai, history = chat.history, excerpt = chat.excerpt
@@ -459,7 +471,7 @@ final class Workspace {
                         let index = chat.steps.count
                         do {
                             return try await self.runTool(.inspect(step.panel), chat: chat, token: token, mode: .readOnly,
-                                session: item, link: connection, label: label)
+                                session: item, link: connection, timeout: timeout, label: label)
                         } catch CattyRunError.disconnected {
                             try Task.checkCancellation()
                             guard self.requestID == token, self.pending === chat else { throw CancellationError() }
@@ -483,10 +495,10 @@ final class Workspace {
                     answer = try await CattyClient().assist(to: question, history: history,
                     endpoint: settings.endpoint, model: settings.model, apiKey: settings.key, excerpt: excerpt,
                     effort: settings.reasoningEffort, mode: mode, identities: identities,
-                    progress: settings.streaming == false ? nil : progress) { [weak self] operation in
+                    progress: settings.streaming == false ? nil : progress, maxIterations: limit) { [weak self] operation in
                         guard let self, let session, let link else { throw CattyRunError.disconnected }
                         return try await self.runTool(operation, chat: chat, token: token, mode: mode,
-                                                      session: session, link: link)
+                                                      session: session, link: link, timeout: timeout)
                     }
                 }
                 guard !Task.isCancelled, requestID == token, pending === chat else { return }

@@ -37,6 +37,7 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         let label: String
         switch operation {
         case .inspect(let panel): label = panel == .storage ? "磁盘空间" : panel.rawValue
+        case .diagnostic(let query): label = query.title
         case .restartContainer: label = "重启容器"
         }
         detail = "第 \(number) 步 · " + label

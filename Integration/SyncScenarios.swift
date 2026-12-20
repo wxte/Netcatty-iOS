@@ -54,19 +54,34 @@ func checkCatty(_ connection: Connection) async throws {
     print("Catty mock model -> SSH tool -> redacted output -> mock model passed")
     let textOnly = CattyClient { request in
         let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
-        precondition(body["tools"] == nil && body["tool_choice"] == nil)
+        if body["tools"] != nil {
+            return (Data(#"{"error":{"message":"tools not supported"}}"#.utf8),400)
+        }
         let messages = body["messages"] as! [[String: String]]
         let input = messages.map { $0["content"] ?? "" }.joined()
-        for item in ["overview", "read", "processes", "services"] {
-            precondition(input.contains("fixture-" + item))
-        }
+        let last = messages.last?["content"] ?? ""
         precondition(!input.contains("dummy-secret"))
-        return (Data(#"{"choices":[{"finish_reason":"stop","message":{"content":"巡检完成"}}]}"#.utf8), 200)
+        let decision: String
+        if last.contains("fixture-services") {
+            precondition(input.contains("fixture-read") && input.contains("fixture-processes") && input.contains("fixture-overview"))
+            decision = #"{"answer":"巡检完成"}"#
+        } else if last.contains("fixture-processes") {
+            decision = #"{"tool":"inspect","panel":"services"}"#
+        } else if last.contains("fixture-read") {
+            decision = #"{"tool":"terminal_execute","command":"ps -eo pid,pcpu,pmem,comm --sort=-pcpu | head -n 10"}"#
+        } else if last.contains("fixture-overview") {
+            decision = #"{"tool":"inspect","panel":"disk"}"#
+        } else {
+            precondition(last == "检查下服务器")
+            decision = #"{"tool":"inspect","panel":"overview"}"#
+        }
+        let choice: [String: Any] = ["message":["content":decision],"finish_reason":"stop"]
+        return (try JSONSerialization.data(withJSONObject: ["choices":[choice]]), 200)
     }
     let summary = try await textOnly.assist(to: "检查下服务器", history: [], endpoint: "https://fixture.invalid",
         model: "text-only", apiKey: "", excerpt: nil, effort: nil, mode: .automatic, identities: [], progress: nil) { tool in
         try await connection.performCatty(tool)
     }
     precondition(summary == "巡检完成")
-    print("Catty automatic four-panel SSH health check with a text-only provider passed")
+    print("Catty adaptive four-step SSH health check with a text-only provider passed")
 }
