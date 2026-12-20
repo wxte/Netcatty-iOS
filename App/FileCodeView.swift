@@ -126,7 +126,7 @@ private struct EditableCode: UIViewRepresentable {
     }
     func updateUIView(_ uiView: NumberedTextView, context: Context) {
         guard uiView.markedTextRange == nil else { return }
-        if uiView.font?.pointSize != size || uiView.highlight != highlight ||
+        if uiView.font?.pointSize != CGFloat(size) || uiView.highlight != highlight ||
             uiView.textContainer.widthTracksTextView != wrap || uiView.textContainerInset.left < 25 {
             uiView.font = .monospacedSystemFont(ofSize: size, weight: .regular)
             uiView.textContainerInset = UIEdgeInsets(top: 10, left: max(38, size * 4), bottom: 12, right: 6)
