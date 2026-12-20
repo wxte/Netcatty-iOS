@@ -64,5 +64,23 @@ final class NavigationTests: XCTestCase {
         app.buttons["cancelHost"].firstMatch.tap()
         XCTAssertTrue(home.waitForExistence(timeout: 6))
         XCTAssertEqual(home.frame.midY, baseline.midY, accuracy: 1)
+        let settings = app.buttons["nav.settings"].firstMatch
+        settings.tap()
+        let link = app.descendants(matching: .any).matching(identifier: "cloud.settings").firstMatch
+        guard link.waitForExistence(timeout: 8) else {
+            capture("missing-cloud")
+            XCTFail("Cloud sync missing in Settings")
+            return
+        }
+        if !link.isHittable { app.swipeUp() }
+        link.tap()
+        let automatic = app.descendants(matching: .any).matching(identifier: "cloud.automatic").firstMatch
+        XCTAssertTrue(automatic.waitForExistence(timeout: 8))
+        capture("cloud")
+        home.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        settings.tap()
+        XCTAssertTrue(automatic.waitForExistence(timeout: 8))
+        XCTAssertEqual(home.frame.midY, baseline.midY, accuracy: 1)
     }
 }

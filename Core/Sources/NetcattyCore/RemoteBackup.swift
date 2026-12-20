@@ -12,7 +12,7 @@ public struct RemoteBackup: Codable, Sendable {
     public init() {}
 
     public enum Problem: LocalizedError {
-        case endpoint, configuration, status(Int), incomplete, network
+        case endpoint, configuration, status(Int), incomplete, network, conflict, noValidator
         public var errorDescription: String? {
             switch self {
             case .endpoint: return "请使用 HTTPS，地址中不能含有密码、查询参数或片段。"
@@ -20,6 +20,8 @@ public struct RemoteBackup: Codable, Sendable {
             case .status(let code): return "云端请求失败（HTTP \(code)）。请确认权限、文件路径和服务区域。"
             case .incomplete: return "云端文件不完整或读回校验失败。"
             case .network: return "无法连接云端，请检查网络或服务地址。"
+            case .conflict: return "云端版本或同步目标已改变，请重新同步。"
+            case .noValidator: return "云端缺少可用于条件写入的版本标识，已停止覆盖。可改用独立快照。"
             }
         }
     }

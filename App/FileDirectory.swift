@@ -10,7 +10,7 @@ struct FileDirectory {
     var label: String { title + " · " + path }
     func moving(to next: String) -> FileDirectory { FileDirectory(link: link, title: title, path: next) }
 
-    private func localURL(_ name: String? = nil) throws -> URL {
+    func localURL(_ name: String? = nil) throws -> URL {
         guard link == nil, path.hasPrefix("/") else { throw FileFailure.changed }
         let root = URL.documentsDirectory.resolvingSymlinksInPath()
         var url = root

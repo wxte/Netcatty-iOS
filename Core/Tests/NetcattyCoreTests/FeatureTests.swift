@@ -51,7 +51,9 @@ final class FeatureTests: XCTestCase {
         """#
         let result = try Shelf().importing(Data(json.utf8))
         XCTAssertEqual(result.skipped, 1)
-        XCTAssertEqual(result.added, 1)
+        XCTAssertEqual(result.added, 2)
+        XCTAssertEqual(result.shelf.proxies.first?.id, "relay")
+        XCTAssertEqual(result.shelf.profiles.first?.host.proxyProfileID, "relay")
         let copy = try Shelf().importing(result.shelf.archive(password: "demo"), password: "demo").shelf
         let host = try XCTUnwrap(copy.profiles.first?.host)
         XCTAssertEqual(host.proxy?.type, .socks5)

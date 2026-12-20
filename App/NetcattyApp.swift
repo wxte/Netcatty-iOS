@@ -120,7 +120,7 @@ private struct RootView: View {
             .onChange(of: workspace.selection) { workspace.refresh() }
             .onChange(of: showName) { workspace.refresh() }
             .onChange(of: showPreview) { workspace.refresh() }
-            .onChange(of: workspace.online) { workspace.refresh() }
+            .onChange(of: workspace.sessions.map { $0.state == .online ? $0.id : nil }) { workspace.refresh() }
             .onChange(of: island) { workspace.refresh() }
             .overlay { privacyCover }
     }

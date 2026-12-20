@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
       - name: Build for iPhone
         run: |
-          xcodebuild -quiet -skipPackagePluginValidation -project Netcatty.xcodeproj -scheme Netcatty \
+          xcodebuild -quiet -skipPackagePluginValidation -project Netcatty.xcodeproj -scheme Netcatty CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build \
             > build.log 2>&1 || { grep -E 'error:|fatal:|failed|could not resolve' build.log | head -80; tail -40 build.log; exit 1; }
@@ -65,7 +65,7 @@ jobs:
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices = json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime in sorted(devices,reverse=True) if ".iOS-" in runtime for d in devices[runtime] if d["name"].startswith("iPhone")))')
           xcrun simctl boot "$device" || true
           xcrun simctl bootstatus "$device" -b
-          xcodebuild -skipPackagePluginValidation -project Netcatty.xcodeproj -scheme Netcatty \
+          xcodebuild -skipPackagePluginValidation -project Netcatty.xcodeproj -scheme Netcatty CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             -configuration Debug -destination "platform=iOS Simulator,id=$device" \
             -parallel-testing-enabled NO -derivedDataPath build -resultBundlePath UI.xcresult test > ui.log 2>&1 || failed=1
           grep -E 'Netcatty geometry|error:|XCTAssert|Test Case .*NavigationTests|Executed [0-9]+ test' ui.log | cut -c1-320 | tail -30 || true
@@ -102,7 +102,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum Netcatty-iOS-unsigned.ipa > SHA256SUMS
-          gh release create "v0.2.0-alpha.${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --prerelease --title "Netcatty 0.2.0 · iOS 预览版 ${GITHUB_RUN_NUMBER}" \
-            --notes "原生 Swift 预览版，支持 iOS 17 及以上。统一五页布局，增加 Telnet、SSH 跳板、HTTP 和 SOCKS5 代理、环境变量、保险库迁移、双栏 SFTP、多选和目录复制、Unix 权限、分屏、画中画、背景图、命令片段、系统监控、Catty 模型列表、流式回答和灵动岛会话跳转。请查看 README 中的迁移和功能差异说明。安装前请同时签名主应用与 NetcattyWidgets 扩展。旧版请从保险库导出 JSON 再导入。尚未完成真机验证。" \
+          gh release create "v0.3.0-alpha.${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title "Netcatty 0.3.0 · iOS 预览版 ${GITHUB_RUN_NUMBER}" \
+            --notes "iOS 17+ 原生 Swift 预览版。新增 Catty 多轮工具调用、操作确认与待确认提醒，WebDAV、私密 Gist、S3 加密双向同步，桌面 v2 历史保护、共享代理、多级跳板、ECDSA PEM 登录与监控详情。同步默认关闭。自动执行限内置工具，变更需确认。升级前建议导出加密备份。请给主应用和 NetcattyWidgets 扩展同时签名，保留签名团队与 Bundle ID。详见 README 的迁移对照及真机验证范围。" \
             Netcatty-iOS-unsigned.ipa SHA256SUMS

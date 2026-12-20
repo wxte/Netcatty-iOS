@@ -7,6 +7,9 @@ final class Conversation: Identifiable {
     var history: [ChatMessage] = []
     var draft = ""
     var partial = ""
+    var mode = CattyMode.suggest
+    var steps: [CattyStep] = []
+    @ObservationIgnored var decision: CheckedContinuation<Bool, Never>?
     var excerpt: String?
     var problem: String?
 }
@@ -67,6 +70,7 @@ final class Workspace {
     private(set) var pending: Conversation?
     private(set) var phase = Reminders.Phase.connected
     let reminders = Reminders()
+    let cloud = CloudCoordinator()
     @ObservationIgnored private var reply: Task<Void, Never>?
     @ObservationIgnored private var background = [UUID: UIBackgroundTaskIdentifier]()
     @ObservationIgnored private var pendingExcerpt: String?
@@ -83,6 +87,7 @@ final class Workspace {
                 shelf = firstVersion
             }
             ai = try Vault.read("ai") ?? AISettings()
+            if ai.providerID == nil { ai.providerID = UUID() }
             loaded = true
         } catch { problem = error.localizedDescription }
     }
@@ -96,15 +101,17 @@ final class Workspace {
             next.groups.append(profile.group)
         }
         for entry in next.profiles where entry.host.jumpID != nil {
-            _ = try next.gateway(entry.host)
+            _ = try next.gateways(entry.host)
         }
         try commit(next)
     }
 
-    func commit(_ next: Shelf) throws {
+    func commit(_ next: Shelf, synchronized: Bool = false) throws {
+        guard loaded else { throw SyncFailure.changed }
         try Vault.save(next, as: "profiles")
         shelf = next
         revision += 1
+        if !synchronized { cloud.localChanged(self) }
     }
 
     func change(_ edit: (inout Shelf) -> Void) {
@@ -114,7 +121,7 @@ final class Workspace {
     }
 
     func delete(_ profile: Profile) {
-        if profiles.contains(where: { $0.host.jumpID == profile.id }) {
+        if profiles.contains(where: { $0.host.jumpIDs.contains(profile.id) }) {
             problem = "该主机仍用作跳板，请先修改关联的主机。"
             return
         }
@@ -128,10 +135,10 @@ final class Workspace {
 
     func open(_ profile: Profile, fontSize: Double) {
         let resolved: Profile
-        let jump: Profile?
+        let jump: [Profile]
         do {
             resolved = try shelf.resolved(profile)
-            jump = try shelf.gateway(profile.host)
+            jump = try shelf.gateways(profile.host)
         } catch { problem = error.localizedDescription; return }
         let session = Session(profile.host, fontSize: fontSize)
         sessions.append(session)
@@ -149,7 +156,7 @@ final class Workspace {
         }
         do {
             let resolved = try shelf.resolved(profile)
-            let jump = try shelf.gateway(profile.host)
+            let jump = try shelf.gateways(profile.host)
             session.start(resolved.credential, accept: trust, via: jump)
         } catch {
             session.oneTimeSecret = nil
@@ -174,6 +181,7 @@ final class Workspace {
 
     func foreground() {
         load()
+        if loaded { cloud.foreground(self) }
         deferredAlert = false
         reminders.clear()
         if pending == nil { phase = .connected; reminders.preview = nil }
@@ -181,7 +189,8 @@ final class Workspace {
     }
 
     func enterBackground() {
-        if deferredAlert {
+        cloud.pause()
+        if deferredAlert || phase == .approval {
             deferredAlert = false
             reminders.refresh(connections: online, phase: phase, alert: true)
         }
@@ -200,6 +209,12 @@ final class Workspace {
     }
 
     func refresh() {
+        if phase == .approval, let pending,
+           !sessions.contains(where: { chats[$0.id] === pending && $0.state == .online && $0.connection != nil }) {
+            cancel()
+            pending.problem = CattyRunError.disconnected.localizedDescription
+            return
+        }
         if phase == .connected {
             let target = active?.state == .online ? active : sessions.first { $0.state == .online }
             reminders.sessionID = target?.id
@@ -209,16 +224,33 @@ final class Workspace {
         reminders.refresh(connections: online, phase: phase)
     }
 
-    func configure(_ settings: AISettings) throws {
+    var savedProviders: [AISettings] {
+        (ai.model.isEmpty ? [] : [ai.standalone]) + (ai.otherProviders ?? [])
+    }
+
+    func removeProvider(_ item: AISettings) throws {
+        guard item.providerID != ai.providerID else { return }
+        var next = ai
+        next.otherProviders?.removeAll { $0.providerID == item.providerID }
+        try Vault.save(next, as: "ai")
+        ai = next
+    }
+
+    func configure(_ value: AISettings) throws {
+        var settings = value.standalone
+        if settings.providerID == nil { settings.providerID = UUID() }
+        settings.otherProviders = savedProviders.filter { $0.providerID != settings.providerID }
         _ = try CattyClient.url(settings.endpoint)
         guard !settings.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               settings.model.utf8.count <= 512, settings.model.rangeOfCharacter(from: .controlCharacters) == nil,
               settings.key.rangeOfCharacter(from: .controlCharacters) == nil else { throw CattyError.configuration }
         try Vault.save(settings, as: "ai")
-        if settings.endpoint != ai.endpoint || settings.key != ai.key {
+        if settings.providerID != ai.providerID || settings.endpoint != ai.endpoint || settings.key != ai.key {
             cancel()
             for chat in [general] + Array(chats.values) {
                 chat.history = []
+                chat.mode = .suggest
+                chat.steps = []
                 chat.partial = ""
                 chat.draft = ""
                 chat.excerpt = nil
@@ -228,6 +260,55 @@ final class Workspace {
         ai = settings
     }
 
+    func decide(_ step: CattyStep, chat: Conversation, allow: Bool) {
+        guard self.chat === chat, pending === chat, chat.steps.last?.id == step.id,
+              let continuation = chat.decision else { return }
+        chat.decision = nil
+        continuation.resume(returning: allow)
+    }
+
+    private func runTool(_ op: CattyOperation, chat: Conversation, token: UUID, mode: CattyMode,
+                         session: Session, link: Connection) async throws -> String? {
+        func check() throws {
+            try Task.checkCancellation()
+            guard requestID == token, pending === chat, chats[session.id] === chat,
+                  session.state == .online, session.connection === link else {
+                throw CattyRunError.disconnected
+            }
+        }
+        try check()
+        guard mode != .suggest, !op.isChange || mode.permitsChanges else { return nil }
+        let index = chat.steps.count
+        let required = mode.requiresApproval(op)
+        chat.steps.append(CattyStep(op, confirming: required))
+        if required {
+            phase = .approval
+            reminders.refresh(connections: online, phase: phase, alert: UIApplication.shared.applicationState == .background)
+            let allowed = await withCheckedContinuation { chat.decision = $0 }
+            try check()
+            deferredAlert = false
+            phase = .working
+            refresh()
+            if !allowed {
+                chat.steps[index].state = .declined
+                return nil
+            }
+            chat.steps[index].state = .running
+        }
+        do {
+            let value = try await link.performCatty(op)
+            try check()
+            chat.steps[index].preview = CattyPrivacy.redact(String(value.prefix(6000)),
+                identities: [session.host.address, session.host.label])
+            chat.steps[index].state = .done
+            return value
+        } catch {
+            try check()
+            chat.steps[index].state = .failed
+            throw CattyRunError.operation
+        }
+    }
+
     func ask(_ chat: Conversation) {
         let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard self.chat === chat, !question.isEmpty, pending == nil, !ai.model.isEmpty else { return }
@@ -235,6 +316,11 @@ final class Workspace {
         requestID = token
         chat.partial = ""
         let settings = ai, history = chat.history, excerpt = chat.excerpt
+        let session = chatSession
+        let link = session?.connection
+        let mode: CattyMode = session?.state == .online && link != nil ? chat.mode : .suggest
+        let identities = session.map { [$0.host.address, $0.host.label] } ?? []
+        chat.steps = []
         deferredAlert = false
         pendingExcerpt = excerpt
         chat.problem = nil
@@ -262,15 +348,26 @@ final class Workspace {
                           self.pending === chat, !Task.isCancelled else { return }
                     chat.partial = partial
                 }
-                let answer = try await CattyClient().reply(to: question, history: history,
-                    endpoint: settings.endpoint, model: settings.model, apiKey: settings.key, sharedExcerpt: excerpt,
-                    reasoningEffort: settings.reasoningEffort, progress: settings.streaming == false ? nil : progress)
+                let answer = try await CattyClient().assist(to: question, history: history,
+                    endpoint: settings.endpoint, model: settings.model, apiKey: settings.key, excerpt: excerpt,
+                    effort: settings.reasoningEffort, mode: mode, identities: identities,
+                    progress: settings.streaming == false ? nil : progress) { [weak self] operation in
+                        guard let self, let session, let link else { throw CattyRunError.disconnected }
+                        return try await self.runTool(operation, chat: chat, token: token, mode: mode,
+                                                      session: session, link: link)
+                    }
                 guard !Task.isCancelled, requestID == token, pending === chat else { return }
                 chat.partial = ""
-                chat.history.append(ChatMessage(.assistant, answer))
+                chat.history.append(ChatMessage(.assistant, answer, steps: chat.steps.isEmpty ? nil : chat.steps))
+                chat.steps = []
                 if chat.history.count > 60 { chat.history.removeFirst(chat.history.count - 60) }
+                if UserDefaults.standard.bool(forKey: "catty.autoSave") {
+                    do { try SavedChat.save(chat, automatic: true) }
+                    catch { chat.problem = "本机自动存档未完成，请手动保存。" }
+                }
                 if UserDefaults.standard.bool(forKey: "island.preview") {
-                    reminders.preview = String(answer.prefix(120)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    reminders.preview = String(CattyPrivacy.redact(answer, identities: identities).prefix(120))
+                        .split(whereSeparator: \.isWhitespace).joined(separator: " ")
                 }
                 phase = .finished
             } catch {
@@ -293,9 +390,19 @@ final class Workspace {
     }
 
     private func recoverQuestion(_ chat: Conversation) {
+        chat.decision?.resume(returning: false)
+        chat.decision = nil
+        if let last = chat.steps.indices.last, [.running, .confirming].contains(chat.steps[last].state) {
+            chat.steps[last].state = .stopped
+        }
         chat.partial = ""
         chat.excerpt = pendingExcerpt
         pendingExcerpt = nil
+        if !chat.steps.isEmpty {
+            chat.history.append(ChatMessage(.assistant, "本次请求已中止，请核对已执行的步骤。", steps: chat.steps))
+            chat.steps = []
+            return
+        }
         if chat.history.last?.role == .user {
             let question = chat.history.removeLast().content
             if chat.draft.isEmpty { chat.draft = question }

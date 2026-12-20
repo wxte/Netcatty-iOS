@@ -2,7 +2,20 @@ import Foundation
 import Security
 import NetcattyCore
 
+enum CattyRunError: LocalizedError {
+    case disconnected, operation
+    var errorDescription: String? {
+        switch self {
+        case .disconnected: return "终端已断开或重连，本次请求已停止。"
+        case .operation: return "服务器操作未能完成，请检查连接和实际状态。"
+        }
+    }
+}
+
 struct AISettings: Codable, Equatable {
+    var otherProviders: [AISettings]?
+    var providerID: UUID?
+    var providerName: String?
     var reasoningEffort: CattyEffort?
     var endpoint = "https://api.openai.com/v1"
     var model = ""
@@ -45,6 +58,11 @@ enum Vault {
             status = SecItemUpdate(base as CFDictionary, attrs as CFDictionary)
         }
         guard status == errSecSuccess else { throw Failure(status: status) }
+    }
+
+    static func forgetSync() throws {
+        let status = SecItemDelete(query("sync.settings") as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
     }
 
     static func forgetKey(_ host: NetcattyCore.Host) throws {

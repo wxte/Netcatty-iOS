@@ -45,11 +45,13 @@ public enum TerminalInput: Sendable {
     case size(Int, Int)
 }
 
-public struct JumpRoute: Sendable {
+public final class JumpRoute: Sendable {
     let host: Host
     let credential: Credential
     let pinned: String?
-    public init(host: Host, credential: Credential, pinned: String?) {
+    let previous: JumpRoute?
+    public init(host: Host, credential: Credential, pinned: String?, previous: JumpRoute? = nil) {
+        self.previous = previous
         self.host = host
         self.credential = credential
         self.pinned = pinned
@@ -69,7 +71,7 @@ public final class Connection {
     public static func connect(host: Host, credential: Credential, pinned: String?,
                                jump: JumpRoute? = nil) async throws -> Connection {
         guard host.isValid, host.transport == .ssh else { throw SSHFailure.invalidHost }
-        guard host.jumpID == jump?.host.id, jump?.host.jumpID == nil else { throw SSHFailure.untrustedJump }
+        guard host.jumpID == jump?.host.id, Array(host.jumpIDs.dropLast()) == (jump?.host.jumpIDs ?? []) else { throw SSHFailure.untrustedJump }
         let validator = HostValidator(pinned)
         let auth: @Sendable () -> SSHAuthenticationMethod
         switch host.login {
@@ -77,14 +79,20 @@ public final class Connection {
             auth = { .passwordBased(username: host.user, password: credential.secret) }
         case .ed25519:
             let pass = credential.passphrase
-            let key: Curve25519.Signing.PrivateKey
-            do {
-                let text = credential.secret.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .replacingOccurrences(of: "\r\n", with: "\n")
-                    .replacingOccurrences(of: "\r", with: "\n")
-                key = try .init(sshEd25519: text, decryptionKey: pass.isEmpty ? nil : Data(pass.utf8))
-            } catch { throw SSHFailure.invalidKey }
-            auth = { .ed25519(username: host.user, privateKey: key) }
+            let text = credential.secret.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            if text.hasPrefix("-----BEGIN OPENSSH PRIVATE KEY-----") {
+                do {
+                    let key = try Curve25519.Signing.PrivateKey(sshEd25519: text, decryptionKey: pass.isEmpty ? nil : Data(pass.utf8))
+                    auth = { .ed25519(username: host.user, privateKey: key) }
+                } catch { throw SSHFailure.invalidKey }
+            } else if let key = try? P256.Signing.PrivateKey(pemRepresentation: text) {
+                auth = { .p256(username: host.user, privateKey: key) }
+            } else if let key = try? P384.Signing.PrivateKey(pemRepresentation: text) {
+                auth = { .p384(username: host.user, privateKey: key) }
+            } else if let key = try? P521.Signing.PrivateKey(pemRepresentation: text) {
+                auth = { .p521(username: host.user, privateKey: key) }
+            } else { throw SSHFailure.invalidKey }
         }
         try Task.checkCancellation()
         var settings = SSHClientSettings(host: host.proxy?.host ?? host.address, port: host.proxy?.port ?? host.port,
@@ -102,7 +110,7 @@ public final class Connection {
         if let jump {
             guard let trusted = jump.pinned else { throw SSHFailure.untrustedJump }
             do {
-                gateway = try await connect(host: jump.host, credential: jump.credential, pinned: trusted)
+                gateway = try await connect(host: jump.host, credential: jump.credential, pinned: trusted, jump: jump.previous)
             } catch SSHFailure.changedHost { throw SSHFailure.untrustedJump }
             catch SSHFailure.unknownHost { throw SSHFailure.untrustedJump }
         }

@@ -51,7 +51,7 @@ final class Reminders {
             let route = AlertRoute.choose(enabled: enabled && alert && epoch == token,
                                           background: app.applicationState == .background,
                                           live: current != nil)
-            let title = phase == .failed ? "Catty 请求失败" : "Catty 已回答"
+            let title = phase == .approval ? "Catty 等你确认" : (phase == .failed ? "Catty 请求失败" : "Catty 已回答")
             switch route {
             case .activity:
                 let config = AlertConfiguration(title: "\(title)", body: "打开 Netcatty 查看详情", sound: .default)

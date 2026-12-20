@@ -1,7 +1,9 @@
+import zipfile
 import asyncssh, asyncio, os, secrets, tempfile
 
 password = secrets.token_hex(24)
 client_identity = asyncssh.generate_private_key('ssh-ed25519')
+curves = [asyncssh.generate_private_key('ecdsa-sha2-nistp' + bits) for bits in ('256','384','521')]
 class Server(asyncssh.SSHServer):
     def connection_requested(self, dest_host, dest_port, orig_host, orig_port):
         return dest_host == '127.0.0.1' and dest_port == port
@@ -12,11 +14,17 @@ class Server(asyncssh.SSHServer):
     def public_key_auth_supported(self):
         return True
     def validate_public_key(self, username, key):
-        return username == 'tester' and client_identity.convert_to_public() == key
+        return username == 'tester' and any(k.convert_to_public() == key for k in [client_identity]+curves)
     def validate_password(self, username, p):
         return username == 'tester' and p == password
 
 async def echo(proc):
+    if proc.command is not None:
+        assert proc.command == 'df -hP'
+        proc.stdout.write('fixture-read token=dummy-secret\n')
+        await proc.stdout.drain()
+        proc.exit(0)
+        return
     assert proc.get_terminal_type() == "xterm-256color"
     while True:
         try:
@@ -82,12 +90,20 @@ async def run():
             port = server.get_port()
             p = await asyncio.create_subprocess_exec('build/Smoke/.build/debug/Smoke',str(port),local,str(tcp.sockets[0].getsockname()[1]),
                 env=dict(os.environ,TEST_LOGIN=password,TEST_FIXTURE=str(fixture.sockets[0].getsockname()[1]),
+                    TEST_CURVES='|'.join(k.export_private_key('pkcs8-pem').decode() for k in curves),
                     TEST_EPHEMERAL=client_identity.export_private_key('openssh', passphrase=password, cipher_name="aes256-ctr").decode()))
             try:
                 rc = await asyncio.wait_for(p.wait(), 55)
             finally:
                 if p.returncode is None:
                     p.kill()
+            if rc == 0:
+                with zipfile.ZipFile(os.path.join(local,'fixture.zip')) as archive:
+                    assert archive.testzip() is None
+                    assert archive.read('目录/文本.txt') == '测试'.encode()
+                    assert archive.read('目录/empty') == b''
+                    assert archive.read('block.bin') == bytes(x % 251 for x in range(230000))
+                    print('Independent ZIP reader passed')
             raise SystemExit(rc)
 
 asyncio.run(run())

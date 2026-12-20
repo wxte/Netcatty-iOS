@@ -276,6 +276,7 @@ struct HostEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var profile: Profile
     @State private var issue: String?
+    @State private var original: Profile?
     @State private var fingerprint: String?
     @State private var reset = false
     @State private var showKey = false
@@ -300,7 +301,7 @@ struct HostEditor: View {
                 Text("Telnet").tag(NetcattyCore.Host.Transport.telnet)
             }.pickerStyle(.segmented).onChange(of: host.transport) { _, type in
                 if ["22", "23", ""].contains(port) { port = type == .telnet ? "23" : "22" }
-                profile.host.jumpID = nil
+                profile.host.jumpIDs = []
                 profile.host.identityID = nil
                 profile.credential = Credential()
                 profile.host.login = .password
@@ -309,6 +310,7 @@ struct HostEditor: View {
                 if type == .telnet {
                     useProxy = false
                     profile.host.proxy = nil
+                    profile.host.proxyProfileID = nil
                     profile.host.environment = nil
                     variables = ""
                 }
@@ -350,16 +352,29 @@ struct HostEditor: View {
                     SecureField("私钥口令（如有）", text: $profile.credential.passphrase)
                 }
             }
-            Picker("跳板机", selection: $profile.host.jumpID) {
-                Text("直连").tag(UUID?.none)
-                ForEach(model.profiles.filter { $0.host.transport == .ssh && $0.host.jumpID == nil && $0.id != host.id }) { p in
-                    Text(p.host.name).tag(Optional(p.id))
+            ForEach(Array(host.jumpIDs.enumerated()), id: \.element) { index, id in
+                HStack {
+                    Text("\(index + 1) · " + (model.profiles.first { $0.id == id }?.host.name ?? "失效的跳板"))
+                    Spacer()
+                    if index > 0 {
+                        Button("上移", systemImage: "arrow.up") {
+                            profile.host.jumpIDs.swapAt(index - 1, index)
+                        }.labelStyle(.iconOnly).buttonStyle(.borderless)
+                    }
+                    Button("移除", systemImage: "minus.circle", role: .destructive) {
+                        profile.host.jumpIDs.removeAll { $0 == id }
+                    }.labelStyle(.iconOnly).buttonStyle(.borderless)
                 }
             }
-            .disabled(useProxy)
+            Menu(host.jumpIDs.isEmpty ? "添加跳板机" : "继续添加跳板机") {
+                ForEach(model.profiles.filter { $0.host.transport == .ssh && !host.jumpIDs.contains($0.id) &&
+                    $0.id != host.id && (host.jumpIDs.isEmpty || $0.host.proxy == nil) }) { p in
+                    Button(p.host.name) { profile.host.jumpIDs.append(p.id) }
+                }
+            }.disabled(useProxy)
             TextField("启动命令（执行前确认）", text: $profile.host.startup, axis: .vertical)
         } header: { Text("SSH 登录") } footer: {
-            Text("凭据只保存在本机钥匙串。支持 OpenSSH Ed25519。使用跳板前请先单独连接并验证它的指纹。")
+            Text("按连接顺序添加每一级跳板。连接前请分别核对指纹并保存各跳板的登录凭据。")
         }
     }
 
@@ -367,16 +382,13 @@ struct HostEditor: View {
         Section {
             Toggle("使用代理", isOn: $useProxy).disabled(host.jumpID != nil)
             if useProxy {
-                Picker("类型", selection: $proxy.type) {
-                    Text("HTTP CONNECT").tag(ProxySettings.Kind.http)
-                    Text("SOCKS5").tag(ProxySettings.Kind.socks5)
-                }.onChange(of: proxy.type) { _, kind in
-                    if ["8080", "1080", ""].contains(proxyPort) { proxyPort = kind == .http ? "8080" : "1080" }
+                Picker("代理配置", selection: $profile.host.proxyProfileID) {
+                    Text("单独配置").tag(String?.none)
+                    ForEach(model.shelf.proxies) { item in Text(item.label).tag(Optional(item.id)) }
                 }
-                TextField("代理地址", text: $proxy.host).keyboardType(.URL)
-                TextField("代理端口", text: $proxyPort).keyboardType(.numberPad)
-                TextField("代理用户名（可选）", text: $proxy.username)
-                SecureField("代理密码", text: $proxy.password)
+                if host.proxyProfileID == nil {
+                    ProxyFields(proxy: $proxy, port: $proxyPort)
+                }
             }
             TextField("环境变量，如 LANG=en_US.UTF-8", text: $variables, axis: .vertical)
                 .lineLimit(1...8).font(.callout.monospaced())
@@ -412,11 +424,20 @@ struct HostEditor: View {
     }
 
     private func save() {
+        guard saved == original else { issue = "主机资料已更改，请重新打开核对后再保存。"; return }
         profile.host.port = Int(port) ?? 0
         profile.host.address = host.address.trimmingCharacters(in: .whitespacesAndNewlines)
         profile.host.user = host.user.trimmingCharacters(in: .whitespacesAndNewlines)
         if host.transport == .ssh {
             proxy.port = Int(proxyPort) ?? 0
+            if !useProxy { profile.host.proxyProfileID = nil }
+            if let id = host.proxyProfileID {
+                guard let savedProxy = model.shelf.proxies.first(where: { $0.id == id }) else {
+                    issue = "所选代理已不存在，请重新选择。"
+                    return
+                }
+                proxy = savedProxy.config
+            }
             if useProxy && !proxy.valid { issue = ProxyFailure.invalid.localizedDescription; return }
             profile.host.proxy = useProxy ? proxy : nil
             var vars = [String: String]()
@@ -473,10 +494,13 @@ struct HostEditor: View {
                 }
             }
             .onAppear {
+                original = saved
                 port = String(host.port)
                 if let savedProxy = host.proxy {
-                    proxy = savedProxy
-                    proxyPort = String(savedProxy.port)
+                    if host.proxyProfileID == nil {
+                        proxy = savedProxy
+                        proxyPort = String(savedProxy.port)
+                    }
                     useProxy = true
                 }
                 variables = (host.environment ?? [:]).sorted { $0.key < $1.key }

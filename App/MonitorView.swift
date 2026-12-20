@@ -8,7 +8,9 @@ struct MonitorView: View {
     @Environment(\.dismiss) private var dismiss
     let session: Session
     @State private var panel = SystemPanel.status
-    @State private var history: [ServerReading] = []
+    private var history: [ServerReading] { session.readings }
+    @State private var sampleTime: Date?
+    @State private var expanded = ""
     @State private var lines = [String]()
     @State private var issue: String?
     @State private var filter = ""
@@ -89,6 +91,7 @@ struct MonitorView: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(item.name).font(.headline)
+                    if let os = item.operatingSystem { Text(os).font(.subheadline) }
                     Text(item.uptime).font(.caption.monospaced()).foregroundStyle(.secondary)
                     Text("平均负载   " + item.load).font(.callout.monospacedDigit())
                 }
@@ -97,6 +100,7 @@ struct MonitorView: View {
                     meter("内存", item.memory, .teal)
                     meter("根分区", item.disk, .indigo)
                 }
+                if !expanded.isEmpty { resourceDetails(item) }
                 VStack(alignment: .leading, spacing: 12) {
                     Text("网络吞吐").font(.headline)
                     HStack {
@@ -113,7 +117,18 @@ struct MonitorView: View {
                             LineMark(x: .value("时间", sample.time), y: .value("KB/s", up / 1024),
                                      series: .value("方向", "上传")).foregroundStyle(Color.orange)
                         }
+                        if let sampleTime { RuleMark(x: .value("采样时间", sampleTime)).foregroundStyle(.secondary) }
                     }.frame(height: 156)
+                    .chartXSelection(value: $sampleTime)
+                    if let sampleTime, let sample = history.min(by: {
+                        abs($0.time.timeIntervalSince(sampleTime)) < abs($1.time.timeIntervalSince(sampleTime))
+                    }) {
+                        Text("\(sample.time.formatted(date: .omitted, time: .standard))  ↓ \(speed(sample.down))  ↑ \(speed(sample.up))")
+                            .font(.caption.monospacedDigit())
+                    }
+                    Text("累计接收 \(bytes(item.received)) · 发送 \(bytes(item.sent))")
+                        .font(.caption)
+                    if let tcp = item.established { Text("TCP 已建立连接 \(tcp)").font(.caption) }
                     Text("每 3 秒刷新 · Linux 资源指标 · 缺失的指标显示为 —")
                         .font(.caption).foregroundStyle(.secondary)
                 }.padding().background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 17))
@@ -121,7 +136,42 @@ struct MonitorView: View {
         }
     }
 
+    private func bytes(_ count: Double?) -> String {
+        guard let count, count.isFinite, count >= 0 else { return "—" }
+        return ByteCountFormatter.string(fromByteCount: Int64(min(count, 1e18)), countStyle: .memory)
+    }
+
+    @ViewBuilder private func resourceDetails(_ item: ServerReading) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if expanded == "CPU" {
+                Text(item.cpuModel ?? "CPU").font(.headline)
+                if item.cores.isEmpty { Text("等待下一个采样周期").foregroundStyle(.secondary) }
+                ForEach(item.cores.indices, id: \.self) { index in
+                    HStack {
+                        Text("CPU \(index)")
+                        ProgressView(value: item.cores[index], total: 100)
+                        Text(String(format: "%.1f%%", item.cores[index]))
+                    }.font(.caption.monospacedDigit())
+                }
+            } else if expanded == "内存" {
+                Text("可用 / 总量").font(.headline)
+                Text("内存   \(bytes(item.memoryFree.map { $0 * 1024 })) / \(bytes(item.memoryTotal.map { $0 * 1024 }))")
+                Text("Swap   \(bytes(item.swapFree.map { $0 * 1024 })) / \(bytes(item.swapTotal.map { $0 * 1024 }))")
+            }
+            Button(expanded == "根分区" ? "查看所有挂载分区" : "查看进程占用") {
+                panel = expanded == "根分区" ? .storage : .processes
+                ordering = expanded == "内存" ? 2 : 1
+                descending = true
+                filter = ""
+                lines = []
+                refreshID = UUID()
+            }
+        }.font(.subheadline).padding().frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 15))
+    }
+
     private func meter(_ label: String, _ value: Double?, _ tint: Color) -> some View {
+        Button { expanded = expanded == label ? "" : label } label: {
         VStack(spacing: 9) {
             Gauge(value: min(1, max(0, (value ?? 0) / 100))) { Text(label) } currentValueLabel: {
                 Text(value.map { String(format: "%.0f%%", $0) } ?? "—").font(.caption.bold())
@@ -129,6 +179,7 @@ struct MonitorView: View {
             Text(label).font(.footnote)
         }.frame(maxWidth: .infinity).padding(.vertical, 14)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 15))
+        }.buttonStyle(.plain)
     }
 
     private func speed(_ x: Double?) -> String {
@@ -193,7 +244,8 @@ struct MonitorView: View {
                 try Task.checkCancellation()
                 guard connection === session.connection, panel == page else { return }
                 if page == .status {
-                    history = Array(history.suffix(59)) + [ServerReading(output, previous: history.last)]
+                    let recent = history.filter { $0.time.timeIntervalSinceNow > -180 }
+                    session.readings = Array(recent.suffix(59)) + [ServerReading(output, previous: recent.last)]
                 } else { lines = output.split(whereSeparator: \.isNewline).map(String.init) }
                 loading = false
                 if page != .status { return }

@@ -5,9 +5,27 @@ import NIOCore
 if CommandLine.arguments.dropFirst().first == "interop" {
     let data = try Data(contentsOf:URL(fileURLWithPath:"build/fromMobile.json"))
     let shelf = try Shelf().importing(data, password:"netcatty 本地测试用例").shelf
-    precondition(shelf.total == 4 && shelf.profiles[0].host.environment?["LANG"] == "zh_CN.UTF-8")
+    precondition(shelf.total == 5 && shelf.profiles[0].host.environment?["LANG"] == "zh_CN.UTF-8")
     let output = try shelf.archive(password:"netcatty 本地测试用例")
     try output.write(to: URL(fileURLWithPath:"build/fromNative.json"))
+    let v2 = try Data(contentsOf: URL(fileURLWithPath:"build/mobileV2.json"))
+    let password = "netcatty 本地测试用例"
+    let first = try SyncPlan.prepare(local: Shelf(), baseline: nil, remote: v2, password: password, device: "ios")
+    precondition(first.upload == nil)
+    var edited = first.shelf
+    edited.profiles[0].host.label = "Swift"
+    var replacement = Snippet()
+    replacement.name = "Date"
+    replacement.command = "date"
+    edited.snippets = [replacement]
+    edited.groups = ["测试组"]
+    let next = try SyncPlan.prepare(local: edited, baseline: first.checkpoint, remote: v2, password: password, device: "ios")
+    precondition(next.upload != nil)
+    let again = try SyncPlan.prepare(local: next.shelf, baseline: next.checkpoint, remote: next.checkpoint,
+                                     password: password, device: "ios")
+    precondition(!again.changed && again.upload == nil)
+    try next.checkpoint.write(to: URL(fileURLWithPath:"build/nativeV2.json"))
+    try checkConcurrentEdits()
     print("Imported encrypted Flutter archive, native backup passed")
     exit(0)
 }
@@ -70,13 +88,40 @@ do {
 } catch SSHFailure.changedHost { print("Changed key rejected") }
 let c = try await Connection.connect(host: host, credential: login, pinned: pin)
 print("Pinned server authenticated")
+try await checkCatty(c)
+let tunnel = try await c.forward(localPort: 0, servicePort: host.port)
+var forwarded = host
+forwarded.port = tunnel.localPort
+let localService = try await Connection.connect(host: forwarded, credential: login, pinned: pin)
+_ = try await localService.list(".")
+await localService.close()
+tunnel.stop()
+print("Loopback-only SSH port forwarding with pinned service passed")
 var edHost = host
 edHost.login = .ed25519
 let text = ProcessInfo.processInfo.environment["TEST_EPHEMERAL"]!.replacingOccurrences(of: "\n", with: "\r\n")
 let ed = try await Connection.connect(host: edHost, credential: Credential(secret: text, passphrase: login.secret), pinned: pin)
 await ed.close()
 print("Encrypted Ed25519 with CRLF passed")
+for key in ProcessInfo.processInfo.environment["TEST_CURVES"]!.split(separator: "|") {
+    let test = try await Connection.connect(host: edHost, credential: Credential(secret: String(key)), pinned: pin)
+    await test.close()
+}
+print("ECDSA P256/P384/P521 PEM passed")
 let local = URL(fileURLWithPath:CommandLine.arguments[2])
+let zipFolder = local.appendingPathComponent("目录")
+try FileManager.default.createDirectory(at: zipFolder, withIntermediateDirectories: true)
+try Data("测试".utf8).write(to: zipFolder.appendingPathComponent("文本.txt"))
+try Data().write(to: zipFolder.appendingPathComponent("empty"))
+let block = local.appendingPathComponent("block.bin")
+try Data((0..<230000).map { UInt8($0 % 251) }).write(to: block)
+let archive = local.appendingPathComponent("fixture.zip")
+try await ZipWriter.create([zipFolder, block], at: archive, progress: nil)
+do {
+    try await ZipWriter.create([block], at: archive, progress: nil)
+    fatalError("duplicate zip")
+} catch FileFailure.duplicate {}
+print("Streamed ZIP with Unicode folder and empty file passed")
 let (home, _) = try await c.list(".")
 try await c.makeDirectory("示例", at:home)
 let path = try RemotePath.child("示例", of: home)
@@ -172,6 +217,22 @@ try await panelA.copy(secondFolder, to:newParent, progress:nil)
 let (_, nested) = try await newParent.moving(to: try RemotePath.child("second", of:newParent.path)).listing()
 precondition(nested.count == 1 && nested[0].name == "edit.txt")
 print("Permissions and recursive SFTP copy across sessions passed")
+let replacement = try await concurrent.replaceText("edit.txt", at: destLocation.path, mode: 0o640,
+    expected: Data(valueRead.utf8), with: "modified")
+do {
+    _ = try await concurrent.replaceText("edit.txt", at: destLocation.path, mode: 0o640,
+        expected: Data("replaced".utf8), with: "must not be written")
+    fatalError("stale original accepted")
+} catch FileFailure.conflict {}
+let (_, afterSaving) = try await destLocation.listing()
+let savedText = afterSaving.first { $0.name == "edit.txt" }!
+precondition(savedText.mode == 0o640 && replacement.hasSuffix(".bak"))
+let verification = try FileDirectory.temporary()
+let savedFile = try await destLocation.stage(savedText, in: verification, text: true, progress: nil)
+let savedContents = try String(contentsOf:savedFile, encoding:.utf8)
+precondition(savedContents == "modified")
+try FileManager.default.removeItem(at: verification)
+print("Remote replacement with backup, permissions and concurrent edit protection passed")
 try await destLocation.remove(destRows[0])
 try FileManager.default.removeItem(at:folder)
 print("Dual-panel transfer, UTF-8 editing and readback passed")
@@ -197,6 +258,14 @@ let jumped = try await Connection.connect(host:target, credential:login, pinned:
 _ = try await jumped.list(".")
 await jumped.close()
 print("Jump host with pinned target and SFTP passed")
+var last = host
+last.id = UUID()
+last.jumpIDs = [host.id, target.id]
+let secondRelay = JumpRoute(host: target, credential: login, pinned: pin, previous: hop)
+let chain = try await Connection.connect(host: last, credential: login, pinned: pin, jump: secondRelay)
+_ = try await chain.list(".")
+await chain.close()
+print("Two pinned SSH jumps and SFTP passed")
 for kind in [ProxySettings.Kind.http, .socks5] {
     var relay = ProxySettings()
     relay.type = kind

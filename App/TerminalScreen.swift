@@ -8,6 +8,7 @@ struct TerminalScreen: View {
     @Environment(Workspace.self) private var model
     @State private var closing: Session?
 
+    @State private var forwarding: Session?
     @State private var monitor: Session?
     @State private var snippets = false
     @State private var preferences = false
@@ -73,6 +74,7 @@ struct TerminalScreen: View {
                 }
             }
         }
+        .sheet(item: $forwarding) { ForwardView(session: $0) }
         .sheet(item: $monitor) { MonitorView(session: $0) }
         .sheet(isPresented: $snippets) { SnippetsView() }
         .sheet(isPresented: $preferences) { NavigationStack { TerminalPreferences() } }
@@ -155,6 +157,7 @@ struct TerminalScreen: View {
                 }
             }
             if s.connection != nil && s.state == .online {
+                Button("端口转发", systemImage: "arrow.left.arrow.right") { forwarding = s }
                 Button("监控与系统管理", systemImage: "waveform.path.ecg") { monitor = s }
                 Button("文件管理", systemImage: "folder") { model.tab = .files }
             }

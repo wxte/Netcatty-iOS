@@ -78,7 +78,7 @@ private struct ChatBody: View {
             }
             if session.connection != nil {
                 Section("通过 SSH 读取并预览，确认后再发送") {
-                    ForEach([SystemPanel.status, .processes, .storage, .containers, .services], id: \.self) { panel in
+                    ForEach(SystemPanel.allCases, id: \.self) { panel in
                         Button(panel.rawValue) { sample(panel, session: session) }
                     }
                 }
@@ -98,7 +98,7 @@ private struct ChatBody: View {
                             VStack(alignment: .leading, spacing: 14) {
                                 Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(Color.clay)
                                 Text("有什么想问的？").font(.title2.bold())
-                                Text("可以问我命令的用法，或附上终端输出一起排查问题。只有你主动附上的内容才会发给模型。")
+                                Text("可以问我命令的用法，或附上终端输出一起排查问题。连接 SSH 后可在下方选择执行权限。开启工具后，模型会收到脱敏的查询结果。")
                                     .font(.subheadline).foregroundStyle(.secondary)
                                 if model.ai.model.isEmpty {
                                     Button("配置 Catty", action: configure).buttonStyle(.borderedProminent)
@@ -113,6 +113,7 @@ private struct ChatBody: View {
                             } else {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Label("Catty", systemImage: "sparkles").font(.footnote.bold()).foregroundStyle(Color.clay)
+                                    if let steps = message.steps { CattySteps(steps: steps) }
                                     CattyAnswer(answer: message.content, chat: chat)
                                     Button("复制回答", systemImage: "doc.on.doc") {
                                         UIPasteboard.general.string = message.content
@@ -121,14 +122,16 @@ private struct ChatBody: View {
                             }
                         }
                         if working {
+                            CattySteps(steps: chat.steps)
                             if !chat.partial.isEmpty { Text(verbatim: chat.partial).lineSpacing(4) }
-                            ProgressView("正在回答…").font(.footnote)
+                            ProgressView(chat.steps.last?.state == .confirming ? "等你确认" : "正在回答…").font(.footnote)
                         }
                         if let issue = chat.problem { Text(issue).font(.footnote).foregroundStyle(.red) }
                         Color.clear.frame(height: 1).id("end")
                     }.padding()
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .onChange(of: chat.steps.count) { reader.scrollTo("end", anchor: .bottom) }
                 .onChange(of: chat.partial) { reader.scrollTo("end", anchor: .bottom) }
                 .onChange(of: chat.history.last?.id, initial: true) { reader.scrollTo("end", anchor: .bottom) }
             }
@@ -147,6 +150,7 @@ private struct ChatBody: View {
             if let pending = model.pending, pending !== chat {
                 Text("另一个会话正在回答，请稍后再发送。").font(.caption).foregroundStyle(.secondary)
             }
+            if let session = model.chatSession { CattyAccess(chat: chat, session: session) }
             if !model.ai.model.isEmpty {
                 Menu {
                     ForEach(model.ai.models ?? [model.ai.model], id: \.self) { name in
@@ -193,6 +197,7 @@ struct SettingsScreen: View {
     @AppStorage("island.host") private var showName = false
     @AppStorage("island.preview") private var showPreview = false
     @AppStorage("reminders") private var reminders = false
+    @AppStorage("catty.autoSave") private var autoSave = false
     @State private var permission = false
 
     var body: some View {
@@ -211,7 +216,8 @@ struct SettingsScreen: View {
                 NavigationLink { ModelEditor(settings: model.ai) } label: {
                     LabeledContent("Catty 模型", value: model.ai.model.isEmpty ? "未配置" : model.ai.model)
                 }
-            } footer: { Text("兼容 Chat Completions。密钥保存在本机，不会自动执行模型建议的命令。") }
+                Toggle("自动保存本机对话", isOn: $autoSave)
+            } footer: { Text("兼容 Chat Completions。可在 SSH 对话中选择执行权限。聊天记录和密钥保存在本机，不加入云同步。") }
             Section {
                 Toggle("灵动岛与锁屏实时活动", isOn: $island)
                 if island {
@@ -318,6 +324,7 @@ private struct ModelEditor: View {
 
     var body: some View {
         Form {
+            CattyProviders(draft: $settings, original: $original, reset: resetFetch)
             Section {
                 TextField("HTTPS 接口，例如 https://example.com/v1", text: Binding(
                     get: { settings.endpoint },

@@ -26,8 +26,10 @@ struct SettingsExtras: View {
 struct TransferSettings: View {
     var body: some View {
         Section("数据与连接") {
+            NavigationLink("云同步") { CloudView() }.accessibilityIdentifier("cloud.settings")
             NavigationLink("导入旧版与加密备份") { ArchiveView() }
             NavigationLink("SSH 密钥") { KeyRingView() }
+            NavigationLink("代理配置") { ProxyManager() }
             NavigationLink("管理分组") { GroupManager() }
         }
         Section { UpdateButton() }
@@ -37,27 +39,48 @@ struct TransferSettings: View {
 private struct UpdateButton: View {
     @State private var busy = false
     @State private var status = ""
+    @AppStorage("checkForUpdates") private var automatic = true
+    @AppStorage("lastVersionCheck") private var checked = 0.0
+    @AppStorage("latestRelease") private var latest = ""
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+    private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "" }
+
+    private func check() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let url = URL(string: "https://api.github.com/repos/wxte/Netcatty-iOS/releases?per_page=5")!
+            let (data, response) = try await URLSession.shared.data(from: url)
+            struct Release: Decodable { let tag_name: String }
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let first = try JSONDecoder().decode([Release].self, from: data).first else {
+                throw URLError(.cannotParseResponse)
+            }
+            latest = first.tag_name
+            checked = Date().timeIntervalSince1970
+            status = ""
+        } catch { if !Task.isCancelled { status = "暂时无法查询" } }
+    }
+
+    private var label: String {
+        if !status.isEmpty { return status }
+        if latest.isEmpty { return "版本记录" }
+        return latest == "v" + version + "-alpha." + build ? "已是最新版本" : "最新 " + latest
+    }
+
     var body: some View {
+        Toggle("自动检查更新", isOn: $automatic)
+            .task(id: automatic) {
+                if automatic && Date().timeIntervalSince1970 - checked > 86400 { await check() }
+            }
+        LabeledContent("当前版本", value: version + " (" + build + ")")
         HStack {
-            Button("检查更新") {
-                busy = true
-                Task {
-                    defer { busy = false }
-                    do {
-                        let url = URL(string: "https://api.github.com/repos/wxte/Netcatty-iOS/releases?per_page=5")!
-                        let (data, _) = try await URLSession.shared.data(from: url)
-                        struct Release: Decodable { let tag_name: String }
-                        guard let latest = try JSONDecoder().decode([Release].self, from: data).first else {
-                            throw URLError(.cannotParseResponse)
-                        }
-                        status = "最新 " + latest.tag_name
-                    } catch { status = "暂时无法查询" }
-                }
-            }.buttonStyle(.borderless).disabled(busy)
+            Button("检查更新") { Task { await check() } }.buttonStyle(.borderless).disabled(busy)
             Spacer()
             if busy { ProgressView() }
             else {
-                Link(status.isEmpty ? "版本记录" : status,
+                Link(label,
                      destination: URL(string: "https://github.com/wxte/Netcatty-iOS/releases")!)
                     .font(.caption)
             }
@@ -102,13 +125,19 @@ struct ArchiveView: View {
                 SecureField("备份密码（明文导入留空）", text: $password)
                 SecureField("导出时再次输入密码", text: $confirm)
             } header: { Text("本机保险库") } footer: {
-                Text("导出包含主机登录凭据、密钥、分组与片段，不含已信任指纹、AI 密钥或聊天内容。请妥善保存备份密码。")
+                Text("导出包含主机登录凭据、密钥、代理、分组与片段，不含已信任指纹、AI 密钥或聊天内容。请妥善保存备份密码。")
             }
             Section {
                 Button("导入 Netcatty JSON", systemImage: "square.and.arrow.down") { importing = true }
                 Button("导出加密备份", systemImage: "square.and.arrow.up") { backup(toCloud: false) }.disabled(!canBackup)
+                if let snapshot = model.shelf.syncCheckpoint {
+                    Button("导出上次同步的完整加密文件", systemImage: "externaldrive") {
+                        document = BackupDocument(snapshot)
+                        exporting = true
+                    }
+                }
             } header: { Text("本地文件") } footer: {
-                Text("可选择旧版导出的 netcatty-mobile-export.json，或先输入主密码再选择加密保险库。导入只补充新记录，确认前不会保存。")
+                Text("可选择旧版导出的 netcatty-mobile-export.json，或先输入主密码再选择加密保险库。导入只补充新记录，确认前不会保存。完整同步文件使用原同步密码，保留桌面字段和同步历史，不含尚未同步的本机修改。")
             }
             cloudOptions
             if busy {

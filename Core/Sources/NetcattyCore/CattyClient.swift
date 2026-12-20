@@ -5,7 +5,9 @@ public struct ChatMessage: Codable, Sendable, Identifiable {
     public let id: UUID
     public let role: Role
     public let content: String
-    public init(_ role: Role, _ content: String) {
+    public let steps: [CattyStep]?
+    public init(_ role: Role, _ content: String, steps: [CattyStep]? = nil) {
+        self.steps = steps
         self.id = UUID()
         self.role = role
         self.content = content
@@ -46,12 +48,12 @@ public struct CattyClient: Sendable {
     init(transport: @escaping Transport) { self.transport = transport }
     public init() { transport = nil }
 
-    private enum Response {
+    enum Response {
         case complete(String)
         case body(Data, Int)
     }
 
-    private func fetch(_ request: URLRequest, progress: Progress?) async throws -> Response {
+    func fetch(_ request: URLRequest, progress: Progress?) async throws -> Response {
         if let transport {
             let (data, status) = try await transport(request)
             return .body(data, status)

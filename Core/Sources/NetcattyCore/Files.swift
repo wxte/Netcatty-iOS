@@ -24,8 +24,11 @@ public typealias FileProgress = @Sendable (_ completed: UInt64, _ total: UInt64?
 
 public enum FileFailure: LocalizedError {
     case name, incomplete, tooLarge, duplicate, notText, changed, treeLimit, special
+    case conflict, recovery(String)
     public var errorDescription: String? {
         switch self {
+        case .conflict: return "原文件的内容、类型或权限已变化。请另存修改或重新打开文件。"
+        case .recovery(let path): return "无法确认远端写入结果，请检查原路径和备份文件：\(path)"
         case .treeLimit: return "目录超过 32 层或 10,000 项，请分批复制。"
         case .special: return "无法复制符号链接、特殊文件或指向自身的目录。"
         case .name: return "文件名无效"
@@ -41,7 +44,15 @@ public enum FileFailure: LocalizedError {
 public enum RemotePath {
     public static func valid(_ name: String) -> Bool {
         !name.isEmpty && name != "." && name != ".." && !name.contains("/") &&
-        !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.union(.newlines).contains)
+    }
+
+    /// Only prefill this in the relevant session. Never append a return key.
+    public static func changeDirectoryInput(_ path: String) throws -> String {
+        guard path.hasPrefix("/"), path.split(separator: "/").allSatisfy({ valid(String($0)) }) else {
+            throw FileFailure.name
+        }
+        return "cd '" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     public static func child(_ name: String, of path: String) throws -> String {

@@ -11,6 +11,8 @@ import NetcattyCore
     let id = UUID()
     let host: NetcattyCore.Host
     let terminal: SessionTerminal
+    var forwards: [LocalForward] = []
+    var readings: [ServerReading] = []
     var modifiers: Set<TerminalModifier> = []
     private(set) var pendingStartup: String?
     private let bridge = TerminalBridge()
@@ -47,7 +49,7 @@ import NetcattyCore
         return String(rows.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines).suffix(8000))
     }
 
-    func start(_ credential: Credential, accept key: String? = nil, via jump: Profile? = nil) {
+    func start(_ credential: Credential, accept key: String? = nil, via jump: [Profile] = []) {
         let host = self.host
         let temporary = oneTimeSecret
         stop()
@@ -99,9 +101,10 @@ import NetcattyCore
                         }
                     }
                     let pin: String? = try Vault.read(entry)
-                    let jumpRoute = try jump.map { profile in
+                    var jumpRoute: JumpRoute?
+                    for profile in jump {
                         let pin: String? = try Vault.read("host:" + profile.host.endpoint)
-                        return JumpRoute(host: profile.host, credential: profile.credential, pinned: pin)
+                        jumpRoute = JumpRoute(host: profile.host, credential: profile.credential, pinned: pin, previous: jumpRoute)
                     }
                     let link = try await Connection.connect(host: host, credential: resolved, pinned: pin, jump: jumpRoute)
                     guard token == self.generation else { await link.close(); return }
@@ -123,7 +126,7 @@ import NetcattyCore
                 case SSHFailure.changedHost:
                     self.problem = "主机密钥已变化，连接已阻止。请通过可信渠道核实后再到主机设置中重置指纹。"
                 case SSHFailure.invalidKey:
-                    self.problem = "无法打开私钥。请检查 OpenSSH Ed25519 格式和口令，加密私钥支持 AES-CTR。"
+                    self.problem = "无法打开私钥。支持 OpenSSH Ed25519（加密请使用 AES-CTR）和未加密的 P-256、P-384、P-521 PEM。"
                     if host.login == .ed25519 { self.state = .unlocking }
                 case let error as ProxyFailure:
                     self.problem = error.localizedDescription
@@ -152,6 +155,9 @@ import NetcattyCore
         modifiers.removeAll()
         _ = terminal.resignFirstResponder()
         generation = UUID()
+        readings.removeAll()
+        forwards.forEach { $0.stop() }
+        forwards.removeAll()
         job?.cancel()
         job = nil
         stdin?.finish()

@@ -8,10 +8,14 @@ struct SavedChat: Identifiable, Codable {
     var history: [ChatMessage]
     var endpoint: String
 
-    @MainActor static func save(_ chat: Conversation) throws {
+    @MainActor static func save(_ chat: Conversation, automatic: Bool = false) throws {
         let settings: AISettings? = try Vault.read("ai")
-        let item = SavedChat(history: chat.history, endpoint: settings?.endpoint ?? "")
+        var item = SavedChat(history: chat.history, endpoint: settings?.endpoint ?? "")
         var items: [SavedChat] = try Vault.read("savedChats") ?? []
+        if automatic {
+            item.id = chat.id
+            items.removeAll { $0.id == item.id }
+        }
         items.insert(item, at: 0)
         try Vault.save(items, as: "savedChats")
     }
@@ -34,6 +38,7 @@ struct SavedChatsView: View {
                                 VStack(alignment: .leading, spacing: 15) {
                                     ForEach(item.history) { message in
                                         Text(message.role == .user ? "你" : "Catty").font(.footnote.bold()).foregroundStyle(Color.clay)
+                                        if let steps = message.steps { CattySteps(steps: steps) }
                                         Text(verbatim: message.content).textSelection(.enabled)
                                     }
                                 }.padding()
@@ -54,7 +59,7 @@ struct SavedChatsView: View {
                         do { try Vault.save(copy, as: "savedChats"); entries = copy }
                         catch { self.error = error.localizedDescription }
                     }
-                } footer: { Text("仅保存你手动存档的对话。向左滑动可删除。切换服务地址后仅可查看。") }
+                } footer: { Text("记录仅保存在本机钥匙串。向左滑动可删除。切换服务地址后仅可查看。") }
                 if let error { Text(error).foregroundStyle(.red) }
             }
             .navigationTitle("本机记录").navigationBarTitleDisplayMode(.inline)

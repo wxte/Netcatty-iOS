@@ -108,6 +108,7 @@ struct SnippetEditor: View {
     @Environment(Workspace.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State var item: Snippet
+    @State private var original: Snippet?
     @State private var issue: String?
     var body: some View {
         NavigationStack {
@@ -120,12 +121,17 @@ struct SnippetEditor: View {
                 if let issue { Text(issue).foregroundStyle(.red) }
             }
             .autocorrectionDisabled().textInputAutocapitalization(.never)
+            .onAppear { original = model.shelf.snippets.first { $0.id == item.id } }
             .navigationTitle("命令片段").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         var next = model.shelf
+                        guard next.snippets.first(where: { $0.id == item.id }) == original else {
+                            issue = "片段已更改，请重新打开。"
+                            return
+                        }
                         next.snippets.removeAll { $0.id == item.id }
                         next.snippets.insert(item, at: 0)
                         do { try model.commit(next); dismiss() } catch { issue = error.localizedDescription }
@@ -176,16 +182,21 @@ private struct IdentityEditor: View {
     @Environment(Workspace.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State var key: IdentityFile
+    @State private var original: IdentityFile?
     @State private var issue: String?
     @State private var reading = false
     @State private var reveal = false
+
+    private func recognized(_ text: String) -> Bool {
+        ["OPENSSH PRIVATE KEY", "EC PRIVATE KEY", "PRIVATE KEY"].contains { text.contains("-----BEGIN " + $0 + "-----") }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 TextField("密钥名称", text: $key.name)
                 Button("从文件导入", systemImage: "doc.badge.plus") { reading = true }
-                Section("OpenSSH Ed25519") {
+                Section("OpenSSH Ed25519 或 ECDSA PEM") {
                     if reveal || key.credential.secret.isEmpty {
                         TextEditor(text: $key.credential.secret)
                             .font(.caption.monospaced()).frame(minHeight: 155).onAppear { reveal = true }
@@ -194,17 +205,22 @@ private struct IdentityEditor: View {
                     SecureField("私钥口令（如有）", text: $key.credential.passphrase)
                 }
                 if let issue { Text(issue).foregroundStyle(.red) }
-            }.navigationTitle("密钥详情").navigationBarTitleDisplayMode(.inline)
+            }.onAppear { original = model.shelf.keys.first { $0.id == key.id } }
+            .navigationTitle("密钥详情").navigationBarTitleDisplayMode(.inline)
             .autocorrectionDisabled().textInputAutocapitalization(.never)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         var next = model.shelf
+                        guard next.keys.first(where: { $0.id == key.id }) == original else {
+                            issue = "密钥资料已更改，请重新打开。"
+                            return
+                        }
                         next.keys.removeAll { $0.id == key.id }
                         next.keys.insert(key, at: 0)
                         do { try model.commit(next); dismiss() } catch { issue = error.localizedDescription }
-                    }.disabled(key.name.isEmpty || !key.credential.secret.contains("BEGIN OPENSSH PRIVATE KEY"))
+                    }.disabled(key.name.isEmpty || !recognized(key.credential.secret))
                 }
             }
             .fileImporter(isPresented: $reading, allowedContentTypes: [.data]) { result in
@@ -216,12 +232,12 @@ private struct IdentityEditor: View {
                     defer { try? file.close() }
                     let data = try file.read(upToCount: 131073) ?? Data()
                     guard data.count <= 131072, let keyText = String(data: data, encoding: .utf8),
-                          keyText.contains("BEGIN OPENSSH PRIVATE KEY") else { throw SSHFailure.invalidKey }
+                          recognized(keyText) else { throw SSHFailure.invalidKey }
                     if key.name.isEmpty { key.name = url.lastPathComponent }
                     key.credential.secret = keyText
                     key.credential.passphrase = ""
                     reveal = false
-                } catch { issue = "请检查文件是否为 OpenSSH 格式的私钥。" }
+                } catch { issue = "请选择 OpenSSH Ed25519 或未加密的 ECDSA PEM 私钥。" }
             }
         }
     }

@@ -24,6 +24,7 @@ public struct Host: Identifiable, Codable, Hashable, Sendable {
     }
     private var initialCommand: String?
     public var proxy: ProxySettings?
+    public var proxyProfileID: String?
     public var environment: [String: String]?
     public static func validVariable(_ name: String, _ value: String) -> Bool {
         guard let first = name.utf8.first, !(48...57).contains(first),
@@ -32,6 +33,14 @@ public struct Host: Identifiable, Codable, Hashable, Sendable {
         return name.utf8.allSatisfy { (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95 }
     }
     public var jumpID: UUID?
+    private var earlierHops: [UUID]?
+    public var jumpIDs: [UUID] {
+        get { jumpID.map { (earlierHops ?? []) + [$0] } ?? [] }
+        set {
+            jumpID = newValue.last
+            earlierHops = newValue.count > 1 ? Array(newValue.dropLast()) : nil
+        }
+    }
     public var identityID: UUID?
     public var timeout: Int {
         get { connectSeconds ?? 20 }
@@ -53,13 +62,14 @@ public struct Host: Identifiable, Codable, Hashable, Sendable {
         (1...65535).contains(port) && (transport == .telnet || !user.isEmpty) && !address.isEmpty &&
         !address.contains(where: { $0.isWhitespace || "/@".contains($0) }) &&
         !user.contains(where: \.isWhitespace) &&
-        (address + user).rangeOfCharacter(from: .controlCharacters) == nil && id != jumpID
+        (address + user).rangeOfCharacter(from: .controlCharacters) == nil && !jumpIDs.contains(id) &&
+        Set(jumpIDs).count == jumpIDs.count && (jumpIDs.isEmpty || transport == .ssh)
     }
 
     public init() {}
 }
 
-public struct Credential: Codable, Sendable {
+public struct Credential: Codable, Sendable, Equatable {
     public var secret: String
     public var passphrase: String
     public init(secret: String = "", passphrase: String = "") {

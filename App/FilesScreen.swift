@@ -72,6 +72,7 @@ private struct EditDocument: Identifiable {
     var body: String
     var original: String?
     var bytes: Data?
+    var mode: UInt32?
 }
 private struct Export: Identifiable {
     let id = UUID()
@@ -188,7 +189,7 @@ private struct Export: Identifiable {
                 guard data.count <= 1_048_576, !data.contains(0), let value = String(data: data, encoding: .utf8) else {
                     throw FileFailure.notText
                 }
-                self.document = EditDocument(directory: src, name: item.name + ".new", body: value, original: item.name, bytes: data)
+                self.document = EditDocument(directory: src, name: item.name + ".new", body: value, original: item.name, bytes: data, mode: item.regular ? item.mode : nil)
             } else {
                 self.staging = dir
                 self.export = Export(url: file)
@@ -231,6 +232,9 @@ private struct Browser: View {
                 HStack(spacing: 8) {
                     Button("取消") { finishPicking() }
                     Spacer(minLength: 0)
+                    if dir.link == nil {
+                        Button("ZIP") { zip(pane.files.filter { selectedFiles.contains($0.name) }) }.disabled(selectedFiles.isEmpty)
+                    }
                     Button("复制 \(selectedFiles.count) 项") {
                         target = other?.directory
                         transfer = pane.files.filter { selectedFiles.contains($0.name) }
@@ -338,6 +342,18 @@ private struct Browser: View {
         selectedFiles.removeAll()
     }
 
+    private func zip(_ items: [RemoteItem]) {
+        guard dir.link == nil, !items.isEmpty, !locked else { return }
+        let folder = dir
+        let title = items.count == 1 ? items[0].name : "Archive"
+        let filename = title + "-\(Int(Date().timeIntervalSince1970)).zip"
+        pane.perform("压缩中") { progress in
+            try await folder.createZip(items, name: filename, progress: progress)
+            finishPicking()
+            try await pane.refresh(folder)
+        }
+    }
+
     private func copy(_ items: [RemoteItem]) {
         guard let other, let dest = target, dest.link === other.directory.link, dest.path == other.directory.path, !locked else { return }
         let src = dir
@@ -363,8 +379,8 @@ private struct Browser: View {
                 Button { pane.browse(dir.path) } label: { Image(systemName: "arrow.clockwise").frame(width: 30, height: 36) }
                     .accessibilityLabel("刷新")
                 Menu {
-                    if let other, other.ready && pane.ready {
-                        Button(choosing ? "退出多选" : "多选复制", systemImage: "checkmark.circle") {
+                    if pane.ready && (dir.link == nil || other?.ready == true) {
+                        Button(choosing ? "退出多选" : "多选", systemImage: "checkmark.circle") {
                             if choosing { finishPicking() } else { choosing = true }
                         }
                     }
@@ -414,6 +430,7 @@ private struct Browser: View {
                 if let other, other.ready, item.regular || item.directory {
                     Button("复制到另一栏", systemImage: "doc.on.doc") { target = other.directory; transfer = [item] }
                 }
+                if dir.link == nil { Button("压缩为 ZIP", systemImage: "archivebox") { zip([item]) } }
                 if let current = item.mode, current <= 0o777, item.regular || item.directory {
                     Button("权限 · " + String(format: "%03o", current), systemImage: "key") {
                         mode = String(format: "%03o", current)
@@ -440,6 +457,7 @@ private struct FileTextEditor: View {
     @State private var error: String?
     @State private var discard = false
     @State private var replace = false
+    @State private var backup: String?
     @State private var font: Double = 15
     private var dirty: Bool { (file.bytes ?? Data()) != Data(file.body.utf8) }
 
@@ -449,6 +467,11 @@ private struct FileTextEditor: View {
             defer { busy = false }
             do {
                 if overwrite, let name = file.original, let data = file.bytes {
+                    if let link = file.directory.link {
+                        guard let mode = file.mode else { throw FileFailure.conflict }
+                        backup = try await link.replaceText(name, at: file.directory.path, mode: mode, expected: data, with: file.body)
+                        return
+                    }
                     try await file.directory.replaceLocal(name, expected: data, with: file.body)
                 } else { try await file.directory.save(file.body, as: file.name) }
                 saved()
@@ -464,12 +487,12 @@ private struct FileTextEditor: View {
                 TextField("新文件名", text: $file.name).textFieldStyle(.roundedBorder)
                 HStack {
                     Stepper("字号 \(Int(font))", value: $font, in: 10...26)
-                    if file.directory.link == nil && file.original != nil {
+                    if file.original != nil && (file.directory.link == nil || (file.mode ?? UInt32.max) <= 0o777) {
                         Button("保存原件") { replace = true }.disabled(!dirty)
                     }
                 }
-                TextEditor(text: $file.body).font(.system(size: font, design: .monospaced))
-                Text("UTF-8 · 最大 1 MB · 另存为新文件，保留原件").font(.caption).foregroundStyle(.secondary)
+                FileCodeView(text: $file.body, size: $font)
+                Text("UTF-8 · 最大 1 MB · 20 万字符以上暂停高亮").font(.caption).foregroundStyle(.secondary)
             }.padding().autocorrectionDisabled().textInputAutocapitalization(.never).disabled(busy)
                 .navigationTitle("编辑文本").navigationBarTitleDisplayMode(.inline)
                 .interactiveDismissDisabled()
@@ -483,7 +506,11 @@ private struct FileTextEditor: View {
                     Button("放弃修改", role: .destructive) { dismiss() }
                     Button("继续编辑", role: .cancel) {}
                 }
-                .alert("替换本机原件？", isPresented: $replace) {
+                .alert("已保存，旧文件已备份", isPresented: showing($backup), presenting: backup) { path in
+                    Button("复制备份路径") { UIPasteboard.general.string = path; saved(); dismiss() }
+                    Button("完成") { saved(); dismiss() }
+                } message: { path in Text(verbatim: path) }
+                .alert(file.directory.link == nil ? "替换本机原件？" : "替换远程原件并保留备份？", isPresented: $replace) {
                     Button("保存原件", role: .destructive) { write(true) }
                     Button("取消", role: .cancel) {}
                 } message: { Text(verbatim: file.original ?? "") }
