@@ -1,0 +1,539 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		098D9FCDB666F7F1BB31E7BB /* NetcattyActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC2D934D0DC3F330FCE253DD /* NetcattyActivity.swift */; };
+		12DB8FBF0011CFF237BA6E50 /* ChatScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EA28130C34003F142C70668 /* ChatScreen.swift */; };
+		1A806DD3B201C31C338A2E6A /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = D80ED44A70015C3189FBE72D /* SwiftTerm */; };
+		623CF4A091EFDBF62C49D27D /* NetcattyActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC2D934D0DC3F330FCE253DD /* NetcattyActivity.swift */; };
+		63329040CC508D0DD456581C /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 412D0B2BD1523C78A768E980 /* Session.swift */; };
+		75A210E537362C8690BA9DB2 /* HostsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BDF723F2368D237970E2607 /* HostsView.swift */; };
+		852B189443CDD0E294198CC9 /* NetcattyCore in Frameworks */ = {isa = PBXBuildFile; productRef = F93ACE0FEF532B1BD2989594 /* NetcattyCore */; };
+		942CB01A27BAA40F04A64FD0 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2393C7456505BC9EC341EE40 /* Workspace.swift */; };
+		A559375B84B6375845F4E389 /* FilesScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15A990486E8294841AD129C7 /* FilesScreen.swift */; };
+		A55F4B1AE9590B177387D9DF /* NetcattyWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C084AC258C5ECCEB8B8FE006 /* NetcattyWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		B27792D17E42147FEA0F08CF /* TerminalScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA2E30CEA56A7EF18DF73892 /* TerminalScreen.swift */; };
+		C3A0000E675BF6B04BF579FE /* NetcattyWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8989C319AD6D25FC491CF09 /* NetcattyWidgets.swift */; };
+		C97134511A061251AC05E96A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 4181A44740D6EB96D98B8E7B /* Assets.xcassets */; };
+		D7CFD906FD74257EAD2449E1 /* Vault.swift in Sources */ = {isa = PBXBuildFile; fileRef = C602E92D69E71C285E5C3613 /* Vault.swift */; };
+		E1E3345B6D6AAE67C2C88D3E /* NetcattyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 437970087217772DA1BDB872 /* NetcattyApp.swift */; };
+		E7A395B60995A5D725007B29 /* Reminders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EE0AB14DFF757D986D4A7A5 /* Reminders.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		450A2C57CA4542232308C815 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A2BBA19AA5A4FD6A5F4E83E2 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B9F75C3DAB1D5430BA24DCC6;
+			remoteInfo = NetcattyWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		D19DA8804B12A062BD525825 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A55F4B1AE9590B177387D9DF /* NetcattyWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		0BDF723F2368D237970E2607 /* HostsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostsView.swift; sourceTree = "<group>"; };
+		15A990486E8294841AD129C7 /* FilesScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesScreen.swift; sourceTree = "<group>"; };
+		1EE0AB14DFF757D986D4A7A5 /* Reminders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reminders.swift; sourceTree = "<group>"; };
+		2393C7456505BC9EC341EE40 /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
+		3EA28130C34003F142C70668 /* ChatScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatScreen.swift; sourceTree = "<group>"; };
+		412D0B2BD1523C78A768E980 /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
+		4181A44740D6EB96D98B8E7B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		437970087217772DA1BDB872 /* NetcattyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetcattyApp.swift; sourceTree = "<group>"; };
+		6CAB1807DAF536FF2F451526 /* Core */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Core; path = Core; sourceTree = SOURCE_ROOT; };
+		C084AC258C5ECCEB8B8FE006 /* NetcattyWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NetcattyWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		C602E92D69E71C285E5C3613 /* Vault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vault.swift; sourceTree = "<group>"; };
+		CA2E30CEA56A7EF18DF73892 /* TerminalScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalScreen.swift; sourceTree = "<group>"; };
+		CA43D6930731AFC0A83F85BA /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		D5B882EBD1F572C2FCD91708 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		DC2D934D0DC3F330FCE253DD /* NetcattyActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetcattyActivity.swift; sourceTree = "<group>"; };
+		F0349F31B6437763CB124F24 /* Netcatty.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Netcatty.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F8989C319AD6D25FC491CF09 /* NetcattyWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetcattyWidgets.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		FDCA4C873CF70EE73011EF9A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				852B189443CDD0E294198CC9 /* NetcattyCore in Frameworks */,
+				1A806DD3B201C31C338A2E6A /* SwiftTerm in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		5338293853343D774BC4489B /* App */ = {
+			isa = PBXGroup;
+			children = (
+				4181A44740D6EB96D98B8E7B /* Assets.xcassets */,
+				3EA28130C34003F142C70668 /* ChatScreen.swift */,
+				15A990486E8294841AD129C7 /* FilesScreen.swift */,
+				0BDF723F2368D237970E2607 /* HostsView.swift */,
+				CA43D6930731AFC0A83F85BA /* Info.plist */,
+				437970087217772DA1BDB872 /* NetcattyApp.swift */,
+				1EE0AB14DFF757D986D4A7A5 /* Reminders.swift */,
+				412D0B2BD1523C78A768E980 /* Session.swift */,
+				CA2E30CEA56A7EF18DF73892 /* TerminalScreen.swift */,
+				C602E92D69E71C285E5C3613 /* Vault.swift */,
+				2393C7456505BC9EC341EE40 /* Workspace.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		57DF80BBE351C0061F7FAD04 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				6CAB1807DAF536FF2F451526 /* Core */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		791039F4C22DFEBFE3BB95C8 = {
+			isa = PBXGroup;
+			children = (
+				5338293853343D774BC4489B /* App */,
+				57DF80BBE351C0061F7FAD04 /* Packages */,
+				DB7877215BD30ACAEF62AE8A /* Shared */,
+				EDBBC52168C533FD22B2FE8A /* Widget */,
+				E2D536C6F321C74D0DDA5928 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		DB7877215BD30ACAEF62AE8A /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				DC2D934D0DC3F330FCE253DD /* NetcattyActivity.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		E2D536C6F321C74D0DDA5928 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F0349F31B6437763CB124F24 /* Netcatty.app */,
+				C084AC258C5ECCEB8B8FE006 /* NetcattyWidgets.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		EDBBC52168C533FD22B2FE8A /* Widget */ = {
+			isa = PBXGroup;
+			children = (
+				D5B882EBD1F572C2FCD91708 /* Info.plist */,
+				F8989C319AD6D25FC491CF09 /* NetcattyWidgets.swift */,
+			);
+			path = Widget;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		15589311449FF9DFA218AF90 /* Netcatty */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 492173D52F506185C1C2A211 /* Build configuration list for PBXNativeTarget "Netcatty" */;
+			buildPhases = (
+				2ACE18950A79B7AF9CAC88FC /* Sources */,
+				1657F9BD23307C3986DD2E81 /* Resources */,
+				FDCA4C873CF70EE73011EF9A /* Frameworks */,
+				D19DA8804B12A062BD525825 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				29A764208904C42F42529DA8 /* PBXTargetDependency */,
+			);
+			name = Netcatty;
+			packageProductDependencies = (
+				F93ACE0FEF532B1BD2989594 /* NetcattyCore */,
+				D80ED44A70015C3189FBE72D /* SwiftTerm */,
+			);
+			productName = Netcatty;
+			productReference = F0349F31B6437763CB124F24 /* Netcatty.app */;
+			productType = "com.apple.product-type.application";
+		};
+		B9F75C3DAB1D5430BA24DCC6 /* NetcattyWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5DB2CF93A8033A1019332AEA /* Build configuration list for PBXNativeTarget "NetcattyWidgets" */;
+			buildPhases = (
+				FD7A83D9DDCBCA8AC89D3F9C /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NetcattyWidgets;
+			packageProductDependencies = (
+			);
+			productName = NetcattyWidgets;
+			productReference = C084AC258C5ECCEB8B8FE006 /* NetcattyWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A2BBA19AA5A4FD6A5F4E83E2 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					15589311449FF9DFA218AF90 = {
+						ProvisioningStyle = Automatic;
+					};
+					B9F75C3DAB1D5430BA24DCC6 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = CF774E52F476E277798BF50D /* Build configuration list for PBXProject "Netcatty" */;
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = 791039F4C22DFEBFE3BB95C8;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				F2AEA820B4DAD449577C9A63 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+				B5F8667A14F85705EC1F4FF8 /* XCLocalSwiftPackageReference "Core" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = E2D536C6F321C74D0DDA5928 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				15589311449FF9DFA218AF90 /* Netcatty */,
+				B9F75C3DAB1D5430BA24DCC6 /* NetcattyWidgets */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		1657F9BD23307C3986DD2E81 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C97134511A061251AC05E96A /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		2ACE18950A79B7AF9CAC88FC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				12DB8FBF0011CFF237BA6E50 /* ChatScreen.swift in Sources */,
+				A559375B84B6375845F4E389 /* FilesScreen.swift in Sources */,
+				75A210E537362C8690BA9DB2 /* HostsView.swift in Sources */,
+				623CF4A091EFDBF62C49D27D /* NetcattyActivity.swift in Sources */,
+				E1E3345B6D6AAE67C2C88D3E /* NetcattyApp.swift in Sources */,
+				E7A395B60995A5D725007B29 /* Reminders.swift in Sources */,
+				63329040CC508D0DD456581C /* Session.swift in Sources */,
+				B27792D17E42147FEA0F08CF /* TerminalScreen.swift in Sources */,
+				D7CFD906FD74257EAD2449E1 /* Vault.swift in Sources */,
+				942CB01A27BAA40F04A64FD0 /* Workspace.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FD7A83D9DDCBCA8AC89D3F9C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				098D9FCDB666F7F1BB31E7BB /* NetcattyActivity.swift in Sources */,
+				C3A0000E675BF6B04BF579FE /* NetcattyWidgets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		29A764208904C42F42529DA8 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B9F75C3DAB1D5430BA24DCC6 /* NetcattyWidgets */;
+			targetProxy = 450A2C57CA4542232308C815 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		50B2F7FEC33AD96F06C191B1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		5C24FB61104BEE982C5F35D4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.netcatty.ios;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		7955F7762AC22443665356A2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				INFOPLIST_FILE = Widget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.netcatty.ios.widgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		8C78926ED49A1B08BFA28EB7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				INFOPLIST_FILE = Widget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.netcatty.ios.widgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		946AD451470EB22DC7F8B33F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.netcatty.ios;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		CD502BF8EF854C55FF21D092 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		492173D52F506185C1C2A211 /* Build configuration list for PBXNativeTarget "Netcatty" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5C24FB61104BEE982C5F35D4 /* Debug */,
+				946AD451470EB22DC7F8B33F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5DB2CF93A8033A1019332AEA /* Build configuration list for PBXNativeTarget "NetcattyWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7955F7762AC22443665356A2 /* Debug */,
+				8C78926ED49A1B08BFA28EB7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		CF774E52F476E277798BF50D /* Build configuration list for PBXProject "Netcatty" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				50B2F7FEC33AD96F06C191B1 /* Debug */,
+				CD502BF8EF854C55FF21D092 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		B5F8667A14F85705EC1F4FF8 /* XCLocalSwiftPackageReference "Core" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Core;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		F2AEA820B4DAD449577C9A63 /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm.git";
+			requirement = {
+				kind = exactVersion;
+				version = 1.99.6;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		D80ED44A70015C3189FBE72D /* SwiftTerm */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F2AEA820B4DAD449577C9A63 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
+			productName = SwiftTerm;
+		};
+		F93ACE0FEF532B1BD2989594 /* NetcattyCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = NetcattyCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = A2BBA19AA5A4FD6A5F4E83E2 /* Project object */;
+}

@@ -1,0 +1,127 @@
+import Foundation
+import CryptoKit
+import NIOCore
+import NIOSSH
+@preconcurrency import Citadel
+
+public enum SSHFailure: Error {
+    case unknownHost(String), changedHost, invalidHost, invalidKey
+
+    public static func fingerprint(_ key: String) -> String {
+        let parts = key.split(separator: " ")
+        guard parts.count > 1, let bytes = Data(base64Encoded: String(parts[1])) else { return "" }
+        let hash = Data(SHA256.hash(data: bytes)).base64EncodedString()
+        return "SHA256:" + hash.replacingOccurrences(of: "=", with: "")
+    }
+
+    static func check(_ key: String, pinned: String?) throws {
+        guard !fingerprint(key).isEmpty else { throw SSHFailure.changedHost }
+        guard let pinned else { throw SSHFailure.unknownHost(key) }
+        guard key == pinned else { throw SSHFailure.changedHost }
+    }
+}
+
+// NIO may wrap authentication errors. Retain only the public-key decision for the UI.
+private final class HostValidator: NIOSSHClientServerAuthenticationDelegate, @unchecked Sendable {
+    let pinned: String?
+    private let lock = NSLock()
+    private var failure: Error?
+    init(_ pinned: String?) { self.pinned = pinned }
+    var error: Error? { lock.withLock { failure } }
+
+    func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise promise: EventLoopPromise<Void>) {
+        do {
+            try SSHFailure.check(String(openSSHPublicKey: hostKey), pinned: pinned)
+            promise.succeed(())
+        } catch {
+            lock.withLock { self.failure = error }
+            promise.fail(error)
+        }
+    }
+}
+
+public enum TerminalInput: Sendable {
+    case bytes([UInt8])
+    case size(Int, Int)
+}
+
+public final class Connection {
+    let client: SSHClient
+    private init(_ client: SSHClient) { self.client = client }
+
+    public static func connect(host: Host, credential: Credential, pinned: String?) async throws -> Connection {
+        guard host.isValid else { throw SSHFailure.invalidHost }
+        let validator = HostValidator(pinned)
+        let auth: @Sendable () -> SSHAuthenticationMethod
+        switch host.login {
+        case .password:
+            auth = { .passwordBased(username: host.user, password: credential.secret) }
+        case .ed25519:
+            let pass = credential.passphrase
+            let key: Curve25519.Signing.PrivateKey
+            do {
+                let text = credential.secret.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
+                key = try .init(sshEd25519: text, decryptionKey: pass.isEmpty ? nil : Data(pass.utf8))
+            } catch { throw SSHFailure.invalidKey }
+            auth = { .ed25519(username: host.user, privateKey: key) }
+        }
+        try Task.checkCancellation()
+        let settings = SSHClientSettings(host: host.address, port: host.port,
+                                         authenticationMethod: auth, hostKeyValidator: .custom(validator))
+        do {
+            let client = try await SSHClient.connect(to: settings)
+            if Task.isCancelled {
+                try? await client.close()
+                throw CancellationError()
+            }
+            return Connection(client)
+        } catch {
+            throw validator.error ?? error
+        }
+    }
+
+    public func close() async { try? await client.close() }
+
+    @available(macOS 15, *)
+    public func shell(cols: Int, rows: Int, inputs: AsyncStream<TerminalInput>,
+                      ready: @escaping @MainActor () -> Void,
+                      receive: @escaping @MainActor ([UInt8]) -> Void) async throws {
+        let request = SSHChannelRequestEvent.PseudoTerminalRequest(
+            wantReply: true, term: "xterm-256color", terminalCharacterWidth: max(1, cols),
+            terminalRowHeight: max(1, rows), terminalPixelWidth: 0, terminalPixelHeight: 0,
+            terminalModes: .init([.ECHO: 1]))
+        try await client.withPTY(request) { inbound, writer in
+            let send = Task {
+                do {
+                    // One writer keeps keystrokes, pastes and window changes in order.
+                    for await input in inputs {
+                        try Task.checkCancellation()
+                        switch input {
+                        case .bytes(let data):
+                            for start in stride(from: 0, to: data.count, by: 16_384) {
+                                try Task.checkCancellation()
+                                try await writer.write(ByteBuffer(bytes: data[start..<min(start+16_384, data.count)]))
+                            }
+                        case .size(let width, let height):
+                            try await writer.changeSize(cols: max(1, width), rows: max(1, height),
+                                                        pixelWidth: 0, pixelHeight: 0)
+                        }
+                    }
+                } catch {
+                    if !Task.isCancelled { await self.close() }
+                }
+            }
+            defer { send.cancel() }
+            await ready()
+            for try await block in inbound {
+                try Task.checkCancellation()
+                switch block {
+                case .stdout(let buffer), .stderr(let buffer):
+                    await receive(Array(buffer.readableBytesView))
+                }
+            }
+        }
+    }
+}

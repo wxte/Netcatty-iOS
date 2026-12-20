@@ -1,0 +1,211 @@
+import SwiftUI
+import NetcattyCore
+import UserNotifications
+
+struct ChatScreen: View {
+    @Environment(Workspace.self) private var model
+    @State private var configuring = false
+    @State private var clearing = false
+
+    var body: some View {
+        NavigationStack {
+            ChatBody(chat: model.chat, configure: { configuring = true }).id(model.chat.id)
+                .navigationTitle("Catty")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { SessionPicker() }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button("模型设置", systemImage: "slider.horizontal.3") { configuring = true }
+                            Button("清空对话", systemImage: "trash", role: .destructive) { clearing = true }
+                                .disabled(model.pending === model.chat)
+                        } label: { Image(systemName: "ellipsis.circle") }
+                    }
+                }
+                .alert("清除当前会话的对话？", isPresented: $clearing) {
+                    Button("清空", role: .destructive) {
+                        model.chat.history = []
+                        model.chat.excerpt = nil
+                        model.chat.problem = nil
+                    }
+                    Button("取消", role: .cancel) {}
+                }
+                .sheet(isPresented: $configuring) {
+                    NavigationStack { ModelEditor(settings: model.ai) }
+                }
+        }
+    }
+}
+
+private struct ChatBody: View {
+    @Environment(Workspace.self) private var model
+    @Bindable var chat: Conversation
+    let configure: () -> Void
+    @FocusState private var typing: Bool
+    private var working: Bool { model.pending === chat }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 20) {
+                        if chat.history.isEmpty {
+                            VStack(alignment: .leading, spacing: 14) {
+                                Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(.clay)
+                                Text("有什么想问的？").font(.title2.bold())
+                                Text("可以问我命令的用法，或附上终端输出一起排查问题。只有你主动附上的内容才会发给模型。")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                if model.ai.model.isEmpty {
+                                    Button("配置 Catty", action: configure).buttonStyle(.borderedProminent)
+                                }
+                            }.padding(.vertical, 30)
+                        }
+                        ForEach(chat.history) { message in
+                            if message.role == .user {
+                                Text(verbatim: message.content).textSelection(.enabled)
+                                    .padding(13).background(Color.clay.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                            } else {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Label("Catty", systemImage: "sparkles").font(.footnote.bold()).foregroundStyle(.clay)
+                                    Text(verbatim: message.content).textSelection(.enabled).lineSpacing(4)
+                                    Button("复制回答", systemImage: "doc.on.doc") {
+                                        UIPasteboard.general.string = message.content
+                                    }.font(.caption)
+                                }
+                            }
+                        }
+                        if working { ProgressView("正在回答…").font(.footnote) }
+                        if let issue = chat.problem { Text(issue).font(.footnote).foregroundStyle(.red) }
+                        Color.clear.frame(height: 1).id("end")
+                    }.padding()
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: chat.history.last?.id, initial: true) { reader.scrollTo("end", anchor: .bottom) }
+            }
+            if chat.excerpt != nil {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text("本次附带的终端内容，请先删去敏感信息").font(.caption)
+                        Spacer()
+                        Button("移除") { chat.excerpt = nil }.font(.caption)
+                    }
+                    TextEditor(text: Binding(get: { chat.excerpt ?? "" }, set: { chat.excerpt = String($0.prefix(8000)) }))
+                        .frame(height: 104).font(.caption.monospaced())
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                }.padding(.horizontal)
+            }
+            if let pending = model.pending, pending !== chat {
+                Text("另一个会话正在回答，请稍后再发送。").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(alignment: .bottom, spacing: 12) {
+                if let session = model.active {
+                    Button {
+                        chat.excerpt = session.excerpt
+                    } label: {
+                        Image(systemName: "terminal").font(.title3).frame(width: 34, height: 38)
+                    }.accessibilityLabel("预览终端选区或当前屏幕").disabled(working || chat.excerpt != nil)
+                }
+                TextField("询问 Catty", text: $chat.draft, axis: .vertical)
+                    .focused($typing).lineLimit(1...6).padding(.vertical, 9)
+                    .disabled(working)
+                if working {
+                    Button { model.cancel() } label: { Image(systemName: "stop.circle.fill").font(.title) }
+                        .accessibilityLabel("停止")
+                } else {
+                    Button {
+                        typing = false
+                        if model.ai.model.isEmpty { configure() }
+                        else { model.ask(chat) }
+                    } label: { Image(systemName: "arrow.up.circle.fill").font(.title) }
+                        .accessibilityLabel("发送")
+                        .disabled(model.pending != nil || chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(.horizontal, 13).padding(.vertical, 7)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
+            .padding(.horizontal, 12).padding(.vertical, 9)
+        }
+    }
+}
+
+struct SettingsScreen: View {
+    @Environment(Workspace.self) private var model
+    @AppStorage("fontSize") private var fontSize = 13.0
+    @AppStorage("island") private var island = true
+    @AppStorage("reminders") private var reminders = false
+    @State private var permission = false
+
+    var body: some View {
+        Form {
+            Section("终端") {
+                Stepper("字号  \(Int(fontSize)) pt", value: $fontSize, in: 10...24)
+                Text("长按空白处可粘贴。双击选词、三击选行，拖动手柄调整选区。")
+                    .foregroundStyle(.secondary).font(.footnote)
+            }
+            Section {
+                NavigationLink { ModelEditor(settings: model.ai) } label: {
+                    LabeledContent("Catty 模型", value: model.ai.model.isEmpty ? "未配置" : model.ai.model)
+                }
+            } footer: { Text("兼容 Chat Completions。密钥保存在本机，不会自动执行模型建议的命令。") }
+            Section {
+                Toggle("灵动岛与锁屏实时活动", isOn: $island)
+                Toggle("Catty 后台提醒", isOn: $reminders)
+                    .onChange(of: reminders) { _, on in
+                        if on {
+                            Task {
+                                let allowed = try? await UNUserNotificationCenter.current()
+                                    .requestAuthorization(options: [.alert, .sound])
+                                permission = allowed != true
+                            }
+                        } else { model.reminders.clear() }
+                    }
+                if permission && reminders {
+                    Text("系统通知未授权，实时活动不可用时将无法提醒。").font(.footnote).foregroundStyle(.secondary)
+                }
+            } header: { Text("灵动岛") } footer: {
+                Text("仅显示连接数和处理状态。后台回答完成或出错时优先使用实时活动，没有实时活动才发送系统通知。后台运行时长由 iOS 决定。")
+            }
+            Section {
+                LabeledContent("Netcatty", value: "0.1.0 · 预览版")
+                Link("项目与反馈", destination: URL(string: "https://github.com/wxte/Netcatty-iOS")!)
+            }
+        }.navigationTitle("设置")
+    }
+}
+
+private struct ModelEditor: View {
+    @Environment(Workspace.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State var settings: AISettings
+    @State private var problem: String?
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("HTTPS 接口，例如 https://example.com/v1", text: $settings.endpoint)
+                    .keyboardType(.URL)
+                    .onChange(of: settings.endpoint) { settings.key = "" }
+                TextField("模型 ID", text: $settings.model)
+                SecureField("API Key（按服务商要求）", text: $settings.key)
+            } header: { Text("OpenAI 兼容服务") } footer: {
+                Text("请填写基础地址或完整的 /chat/completions 地址。修改地址后须重新输入密钥。更改服务配置会取消当前请求并清空会话历史。")
+            }
+            if let problem { Text(problem).foregroundStyle(.red) }
+        }
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .navigationTitle("Catty 模型").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存") {
+                    do {
+                        settings.endpoint = settings.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+                        settings.model = settings.model.trimmingCharacters(in: .whitespacesAndNewlines)
+                        try model.configure(settings)
+                        dismiss()
+                    } catch { problem = error.localizedDescription }
+                }
+            }
+        }
+    }
+}
