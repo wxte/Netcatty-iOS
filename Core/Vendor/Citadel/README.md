@@ -1,5 +1,7 @@
 # Citadel 0.12.1
 
+The SFTP encoder writes a placeholder length before encoding each message so it can safely grow an empty output buffer.
+
 The input validation limit for encrypted OpenSSH keys accepts up to 256 bcrypt rounds, including 128-round keys. The importer uses the full cost specified by each key.
 
 The app disables the default SFTP operation logger to keep remote paths out of the console. PTY cleanup accepts a channel already closed by the peer and preserves the original error.
