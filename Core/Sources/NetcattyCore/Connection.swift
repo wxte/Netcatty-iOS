@@ -5,7 +5,7 @@ import NIOSSH
 @preconcurrency import Citadel
 
 public enum SSHFailure: Error {
-    case unknownHost(String), changedHost, invalidHost, invalidKey
+    case unknownHost(String), changedHost, invalidHost, invalidKey, untrustedJump
 
     public static func fingerprint(_ key: String) -> String {
         let parts = key.split(separator: " ")
@@ -45,12 +45,29 @@ public enum TerminalInput: Sendable {
     case size(Int, Int)
 }
 
+public struct JumpRoute: Sendable {
+    let host: Host
+    let credential: Credential
+    let pinned: String?
+    public init(host: Host, credential: Credential, pinned: String?) {
+        self.host = host
+        self.credential = credential
+        self.pinned = pinned
+    }
+}
+
 public final class Connection {
     let client: SSHClient
-    private init(_ client: SSHClient) { self.client = client }
+    private let gateway: Connection?
+    private init(_ client: SSHClient, gateway: Connection?) {
+        self.client = client
+        self.gateway = gateway
+    }
 
-    public static func connect(host: Host, credential: Credential, pinned: String?) async throws -> Connection {
-        guard host.isValid else { throw SSHFailure.invalidHost }
+    public static func connect(host: Host, credential: Credential, pinned: String?,
+                               jump: JumpRoute? = nil) async throws -> Connection {
+        guard host.isValid, host.transport == .ssh else { throw SSHFailure.invalidHost }
+        guard host.jumpID == jump?.host.id, jump?.host.jumpID == nil else { throw SSHFailure.untrustedJump }
         let validator = HostValidator(pinned)
         let auth: @Sendable () -> SSHAuthenticationMethod
         switch host.login {
@@ -68,21 +85,38 @@ public final class Connection {
             auth = { .ed25519(username: host.user, privateKey: key) }
         }
         try Task.checkCancellation()
-        let settings = SSHClientSettings(host: host.address, port: host.port,
+        var settings = SSHClientSettings(host: host.address, port: host.port,
                                          authenticationMethod: auth, hostKeyValidator: .custom(validator))
+        settings.connectTimeout = .seconds(Int64(host.timeout))
+        settings.tcpKeepAliveSeconds = host.keepAlive
+        var gateway: Connection?
+        if let jump {
+            guard let trusted = jump.pinned else { throw SSHFailure.untrustedJump }
+            do {
+                gateway = try await connect(host: jump.host, credential: jump.credential, pinned: trusted)
+            } catch SSHFailure.changedHost { throw SSHFailure.untrustedJump }
+            catch SSHFailure.unknownHost { throw SSHFailure.untrustedJump }
+        }
         do {
-            let client = try await SSHClient.connect(to: settings)
+            try Task.checkCancellation()
+            let client: SSHClient
+            if let gateway { client = try await gateway.client.jump(to: settings) }
+            else { client = try await SSHClient.connect(to: settings) }
             if Task.isCancelled {
                 try? await client.close()
                 throw CancellationError()
             }
-            return Connection(client)
+            return Connection(client, gateway: gateway)
         } catch {
+            await gateway?.close()
             throw validator.error ?? error
         }
     }
 
-    public func close() async { try? await client.close() }
+    public func close() async {
+        try? await client.close()
+        await gateway?.close()
+    }
 
     @available(macOS 15, *)
     public func shell(cols: Int, rows: Int, inputs: AsyncStream<TerminalInput>,

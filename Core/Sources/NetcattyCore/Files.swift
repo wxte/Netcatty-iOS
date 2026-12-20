@@ -7,15 +7,26 @@ public struct RemoteItem: Identifiable, Sendable {
     public let name: String
     public let directory: Bool
     public let size: UInt64?
+
+    public init(name: String, directory: Bool, size: UInt64?) {
+        self.name = name
+        self.directory = directory
+        self.size = size
+    }
 }
 
+public typealias FileProgress = @Sendable (_ completed: UInt64, _ total: UInt64?) async -> Void
+
 public enum FileFailure: LocalizedError {
-    case name, incomplete, tooLarge
+    case name, incomplete, tooLarge, duplicate, notText, changed
     public var errorDescription: String? {
         switch self {
         case .name: return "文件名无效"
         case .incomplete: return "远端文件大小已变化，请刷新后重试"
         case .tooLarge: return "文件超过本机可用空间"
+        case .duplicate: return "目录中已有同名文件，未覆盖原文件。"
+        case .notText: return "只能编辑不超过 1 MB 的 UTF-8 文本。可用下载和分享打开其他文件。"
+        case .changed: return "文件来源或目录已变化，请重新选择。"
         }
     }
 }
@@ -38,8 +49,26 @@ public enum RemotePath {
 }
 
 extension Connection {
+    // Cancellation must never tear down the shell or another pane's channel.
+    // Give the loop a chance to clean up its staging file before interrupting
+    // an outstanding request on a stalled connection.
+    private func transfer<T>(_ body: @escaping @Sendable (SFTPClient) async throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        return try await client.withSFTP { sftp in
+            try Task.checkCancellation()
+            return try await withTaskCancellationHandler {
+                try await body(sftp)
+            } onCancel: {
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    if sftp.isActive { try? await sftp.close() }
+                }
+            }
+        }
+    }
+
     public func list(_ path: String) async throws -> (String, [RemoteItem]) {
-        try await client.withSFTP { sftp in
+        try await transfer { sftp in
             let absolute = try await sftp.getRealPath(atPath: path)
             guard absolute.hasPrefix("/") else { throw FileFailure.name }
             let pages = try await sftp.listDirectory(atPath: absolute)
@@ -58,12 +87,14 @@ extension Connection {
 
     public func makeDirectory(_ name: String, at path: String) async throws {
         try await client.withSFTP { sftp in
+            try Task.checkCancellation()
             try await sftp.createDirectory(atPath: RemotePath.child(name, of: path))
         }
     }
 
     public func rename(_ item: RemoteItem, to newName: String, at path: String) async throws {
         try await client.withSFTP { sftp in
+            try Task.checkCancellation()
             try await sftp.rename(at: RemotePath.child(item.name, of: path), to: RemotePath.child(newName, of: path))
         }
     }
@@ -71,58 +102,76 @@ extension Connection {
     public func remove(_ item: RemoteItem, at path: String) async throws {
         let target = try RemotePath.child(item.name, of: path)
         try await client.withSFTP { sftp in
+            try Task.checkCancellation()
             if item.directory { try await sftp.rmdir(at: target) }
             else { try await sftp.remove(at: target) }
         }
     }
 
-    public func download(_ item: RemoteItem, at path: String, to local: URL) async throws {
+    public func download(_ item: RemoteItem, at path: String, to local: URL,
+                         progress: FileProgress? = nil, maxBytes: UInt64? = nil) async throws {
         let target = try RemotePath.child(item.name, of: path)
+        try Task.checkCancellation()
+        guard !FileManager.default.fileExists(atPath: local.path) else { throw FileFailure.duplicate }
         let space = try local.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityKey])
         let limit = UInt64(max(0, (space.volumeAvailableCapacity ?? 512_000_000) - 32_000_000))
-        try Data().write(to: local, options: .withoutOverwriting)
-        do {
-            try await client.withSFTP { sftp in
-                try await sftp.withFile(filePath: target, flags: .read) { file in
-                    let attributes = try await file.readAttributes()
-                    if let size = attributes.size, size > limit { throw FileFailure.tooLarge }
-                    let output = try FileHandle(forWritingTo: local)
-                    defer { try? output.close() }
-                    var offset: UInt64 = 0
-                    while true {
-                        try Task.checkCancellation()
-                        let part = try await file.read(from: offset, length: 32_000)
-                        guard part.readableBytes > 0 else { break }
-                        offset += UInt64(part.readableBytes)
-                        guard offset <= limit else { throw FileFailure.tooLarge }
-                        try output.write(contentsOf: Data(part.readableBytesView))
-                    }
-                    if let size = attributes.size, offset != size { throw FileFailure.incomplete }
-                    try output.synchronize()
+        let staging = local.deletingLastPathComponent().appendingPathComponent(".netcatty-\(UUID()).part")
+        try Data().write(to: staging, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try await transfer { sftp in
+            try await sftp.withFile(filePath: target, flags: .read) { file in
+                let attributes = try await file.readAttributes()
+                if let size = attributes.size, let maxBytes, size > maxBytes { throw FileFailure.notText }
+                if let size = attributes.size, size > limit { throw FileFailure.tooLarge }
+                let output = try FileHandle(forWritingTo: staging)
+                defer { try? output.close() }
+                var offset: UInt64 = 0
+                await progress?(0, attributes.size)
+                while true {
+                    try Task.checkCancellation()
+                    let part = try await file.read(from: offset, length: 32_000)
+                    guard part.readableBytes > 0 else { break }
+                    offset += UInt64(part.readableBytes)
+                    if let maxBytes, offset > maxBytes { throw FileFailure.notText }
+                    guard offset <= limit else { throw FileFailure.tooLarge }
+                    try output.write(contentsOf: Data(part.readableBytesView))
+                    await progress?(offset, attributes.size)
                 }
+                if let size = attributes.size, offset != size { throw FileFailure.incomplete }
+                try output.synchronize()
             }
-        } catch {
-            try? FileManager.default.removeItem(at: local)
-            throw error
         }
+        try Task.checkCancellation()
+        try FileManager.default.moveItem(at: staging, to: local)
     }
 
-    public func upload(_ local: URL, to path: String) async throws {
+    public func upload(_ local: URL, to path: String, progress: FileProgress? = nil) async throws {
         let scoped = local.startAccessingSecurityScopedResource()
         defer { if scoped { local.stopAccessingSecurityScopedResource() } }
         let target = try RemotePath.child(local.lastPathComponent, of: path)
         let staging = try RemotePath.child(".netcatty-\(UUID().uuidString).part", of: path)
-        try await client.withSFTP { sftp in
+        let metadata = try local.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard metadata.isRegularFile == true else { throw FileFailure.name }
+        let total = metadata.fileSize.flatMap { UInt64(exactly: $0) }
+        try await transfer { sftp in
+            let pages = try await sftp.listDirectory(atPath: path)
+            guard !pages.flatMap(\.components).contains(where: { $0.filename == local.lastPathComponent }) else {
+                throw FileFailure.duplicate
+            }
+            try Task.checkCancellation()
             let file = try await sftp.openFile(filePath: staging, flags: [.create, .write, .forceCreate])
             do {
                 let input = try FileHandle(forReadingFrom: local)
                 defer { try? input.close() }
                 var offset: UInt64 = 0
+                await progress?(0, total)
                 while let part = try input.read(upToCount: 32_000), !part.isEmpty {
                     try Task.checkCancellation()
                     try await file.write(ByteBuffer(bytes: part), at: offset)
                     offset += UInt64(part.count)
+                    await progress?(offset, total)
                 }
+                if let total, total != offset { throw FileFailure.incomplete }
                 try await file.close()
                 try Task.checkCancellation()
                 // Standard SFTP v3 rename, without overwrite flags.

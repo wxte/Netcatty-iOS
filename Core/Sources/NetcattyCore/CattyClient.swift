@@ -41,27 +41,48 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
 public struct CattyClient: Sendable {
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, Int)
-    private let transport: Transport
+    public typealias Progress = @MainActor @Sendable (String) -> Void
+    private let transport: Transport?
     init(transport: @escaping Transport) { self.transport = transport }
-    public init() {
-        transport = { request in
-            let config = URLSessionConfiguration.ephemeral
-            config.timeoutIntervalForResource = 150
-            let session = URLSession(configuration: config)
-            defer { session.finishTasksAndInvalidate() }
-            let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirect())
-            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-            guard (200..<300).contains(http.statusCode) else {
-                bytes.task.cancel()
-                return (Data(), http.statusCode)
-            }
-            var data = Data()
-            for try await byte in bytes {
-                if data.count >= 4_194_304 { bytes.task.cancel(); throw CattyError.invalidReply }
-                data.append(byte)
-            }
-            return (data, http.statusCode)
+    public init() { transport = nil }
+
+    private enum Response {
+        case complete(String)
+        case body(Data, Int)
+    }
+
+    private func fetch(_ request: URLRequest, progress: Progress?) async throws -> Response {
+        if let transport {
+            let (data, status) = try await transport(request)
+            return .body(data, status)
         }
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource = 150
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirect())
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        let code = http.statusCode
+        if (200..<300).contains(code), http.mimeType?.lowercased() == "text/event-stream" {
+            var stream = CattyStream()
+            var lastUpdate = Date.distantPast
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                if try stream.consume(line), let progress, Date().timeIntervalSince(lastUpdate) >= 0.06 {
+                    await progress(stream.text)
+                    lastUpdate = Date()
+                }
+                if stream.finished { break }
+            }
+            return .complete(try stream.finish())
+        }
+        guard (200..<300).contains(code) || code == 400 || code == 422 else { return .body(Data(), code) }
+        var data = Data()
+        for try await byte in bytes {
+            if data.count >= 4_194_304 { throw CattyError.invalidReply }
+            data.append(byte)
+        }
+        return .body(data, code)
     }
 
     public static func url(_ endpoint: String) throws -> URL {
@@ -75,7 +96,8 @@ public struct CattyClient: Sendable {
     }
 
     public func reply(to prompt: String, history: [ChatMessage] = [], endpoint: String,
-                      model: String, apiKey: String = "", sharedExcerpt: String? = nil) async throws -> String {
+                      model: String, apiKey: String = "", sharedExcerpt: String? = nil,
+                      progress: Progress? = nil) async throws -> String {
         try Task.checkCancellation()
         func clean(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
         let question = clean(prompt), key = clean(apiKey)
@@ -92,9 +114,20 @@ public struct CattyClient: Sendable {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !key.isEmpty { request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["model": clean(model), "stream": false, "messages": messages])
-        let data: Data, status: Int
-        do { (data, status) = try await transport(request) }
+        var payload: [String: Any] = ["model": clean(model), "stream": progress != nil, "messages": messages]
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let result: Response
+        do {
+            let initial = try await fetch(request, progress: progress)
+            try Task.checkCancellation()
+            if case let .body(data, status) = initial, progress != nil, [400, 422].contains(status),
+               Self.streamUnsupported(data) {
+                // Retry only an explicit rejection, never after receiving generated text.
+                payload.removeValue(forKey: "stream")
+                request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+                result = try await fetch(request, progress: nil)
+            } else { result = initial }
+        }
         catch let problem as CattyError { throw problem }
         catch {
             let code = (error as? URLError)?.code
@@ -102,12 +135,23 @@ public struct CattyClient: Sendable {
             throw code == .timedOut ? CattyError.timeout : CattyError.network
         }
         try Task.checkCancellation()
+        let data: Data, status: Int
+        switch result {
+        case let .complete(answer): return answer
+        case let .body(bytes, code): data = bytes; status = code
+        }
         guard (200..<300).contains(status) else { throw CattyError.http(status) }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = json["choices"] as? [[String: Any]], let first = choices.first else { throw CattyError.invalidReply }
-        guard first["finish_reason"] as? String == "stop" else { throw CattyError.incomplete }
+        if first["finish_reason"] != nil, first["finish_reason"] as? String != "stop" { throw CattyError.incomplete }
         guard let message = first["message"] as? [String: Any],
               let text = message["content"] as? String, !clean(text).isEmpty else { throw CattyError.invalidReply }
         return clean(text)
+    }
+
+    private static func streamUnsupported(_ data: Data) -> Bool {
+        let error = String(decoding: data.prefix(4096), as: UTF8.self).lowercased()
+        return error.contains("stream") && ["not supported", "unsupported", "does not support", "unknown parameter", "不支持"]
+            .contains(where: { error.contains($0) })
     }
 }

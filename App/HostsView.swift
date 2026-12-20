@@ -4,98 +4,226 @@ import NetcattyCore
 struct HostsView: View {
     @Environment(Workspace.self) private var model
     @AppStorage("fontSize") private var fontSize = 13.0
+    @AppStorage("hostLayout") private var layout = "grid"
     @State private var editing: Profile?
     @State private var deleting: Profile?
+    @State private var telnet: Profile?
     @State private var query = ""
+    @State private var filter = ""
+    @State private var transfer = false
+    @State private var keyring = false
+    @State private var groups = false
+    @State private var collapsed = Set<String>()
 
     private var results: [Profile] {
-        model.profiles.filter {
-            query.isEmpty || "\($0.host.name) \($0.host.user)@\($0.host.address)".localizedCaseInsensitiveContains(query)
-        }
+        model.profiles.filter { p in
+            let terms = [p.host.name, p.host.address, p.host.user, p.group, p.host.transport.rawValue] + p.tags
+            return (filter.isEmpty || p.tags.contains(filter) || p.group == filter) &&
+                (query.isEmpty || terms.joined(separator: " ").localizedCaseInsensitiveContains(query))
+        }.sorted { $0.pinned && !$1.pinned }
     }
 
-    private func sessionRow(_ session: Session) -> some View {
-        let tint: Color = session.state == .online ? .mint : .secondary
-        return Button {
-            model.selection = session.id
-            model.tab = .terminal
-        } label: {
-            HStack {
-                Circle().fill(tint).frame(width: 8, height: 8)
-                Text(session.host.name).lineLimit(1).foregroundStyle(Color.primary)
-                Spacer()
-                Text(session.state.rawValue).foregroundStyle(.secondary).font(.caption)
-            }
-        }
-    }
-
-    private func hostRow(_ profile: Profile) -> some View {
-        HStack(spacing: 12) {
-            Button {
-                model.open(profile, fontSize: fontSize)
-            } label: {
-                HStack(spacing: 13) {
-                    Image(systemName: "terminal.fill").font(.title3)
-                        .foregroundStyle(Color.clay).frame(width: 44, height: 44)
-                        .background(Color.clay.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(profile.host.name).font(.headline).lineLimit(1)
-                        Text("\(profile.host.user)@\(profile.host.address):\(String(profile.host.port))")
-                            .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            Menu {
-                Button("编辑", systemImage: "pencil") { editing = profile }
-                Button("删除", systemImage: "trash", role: .destructive) { deleting = profile }
-            } label: {
-                Image(systemName: "ellipsis.circle").font(.title3).frame(width: 32, height: 40)
-            }
-        }
-    }
-
-    @ViewBuilder private var emptyState: some View {
-        if model.profiles.isEmpty {
-            ContentUnavailableView {
-                Label("添加第一台主机", systemImage: "server.rack")
-            } description: {
-                Text("通过 SSH 打开终端，也可用 SFTP 管理文件。\n登录凭据保存在这台设备的钥匙串中。")
-            } actions: {
-                Button("添加主机", systemImage: "plus") { editing = Profile() }
-                    .buttonStyle(.borderedProminent)
-            }
-        } else if results.isEmpty {
-            ContentUnavailableView.search(text: query)
-        }
+    private var filters: [String] {
+        Array(Set(model.shelf.groups + model.profiles.flatMap(\.tags))).sorted()
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if !model.sessions.isEmpty && query.isEmpty {
-                    Section("当前会话") {
-                        ForEach(model.sessions) { session in sessionRow(session) }
-                    }
+        VStack(spacing: 0) {
+            PageHeader("保险库") {
+                ChatButton()
+                layoutMenu
+                Button { editing = Profile() } label: { Image(systemName: "plus").frame(width: 32, height: 44) }
+                    .accessibilityIdentifier("addHost").accessibilityLabel("添加主机")
+            }
+            HStack {
+                SearchBox(text: $query, prompt: "名称、主机、分组或标签")
+                if !filters.isEmpty {
+                    Menu {
+                        Button("全部主机") { filter = "" }
+                        ForEach(filters, id: \.self) { name in Button(name) { filter = name } }
+                    } label: {
+                        Image(systemName: filter.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                            .font(.title2)
+                    }.accessibilityLabel("筛选分组")
                 }
-                if !results.isEmpty {
-                    Section("我的主机") {
-                        ForEach(results) { profile in hostRow(profile) }
+            }.padding(.horizontal, 16).padding(.vertical, 10)
+            if !filter.isEmpty {
+                Button("\(filter)  ×") { filter = "" }.font(.caption.bold()).buttonStyle(.bordered)
+            }
+            ScrollView {
+                VStack(spacing: 15) {
+                    if !model.sessions.isEmpty && query.isEmpty { sessions }
+                    if model.profiles.isEmpty {
+                        ContentUnavailableView {
+                            Label("添加第一台主机", systemImage: "server.rack")
+                        } description: {
+                            Text("新建 SSH 或 Telnet 连接，也可以导入旧版导出的保险库。")
+                        } actions: {
+                            Button("添加主机", systemImage: "plus") { editing = Profile() }
+                                .buttonStyle(.borderedProminent)
+                            Button("导入保险库") { transfer = true }.padding(.top, 8)
+                        }.padding(.top, 36)
+                    } else if results.isEmpty {
+                        ContentUnavailableView.search(text: query)
+                    } else if layout == "tree" {
+                        tree
+                    } else {
+                        hostGrid(results, cards: layout == "grid")
                     }
+                }.padding(.horizontal, 16).padding(.bottom, 24)
+            }.scrollDismissesKeyboard(.immediately)
+        }
+        .onChange(of: filters) { if !filters.contains(filter) { filter = "" } }
+        .sheet(item: $editing) { HostEditor(profile: $0) }
+        .sheet(isPresented: $keyring) { NavigationStack { KeyRingView() } }
+        .sheet(isPresented: $transfer) { NavigationStack { ArchiveView() } }
+        .sheet(isPresented: $groups) { NavigationStack { GroupManager() } }
+        .alert("删除主机？", isPresented: showing($deleting), presenting: deleting) { item in
+            Button("删除", role: .destructive) { model.delete(item) }
+            Button("取消", role: .cancel) {}
+        } message: { p in Text("断开 \(p.host.name) 的全部会话并删除主机资料。独立密钥保留在密钥库。") }
+        .alert("连接 Telnet？", isPresented: showing($telnet), presenting: telnet) { p in
+            Button("继续连接") { model.open(p, fontSize: fontSize) }
+            Button("取消", role: .cancel) {}
+        } message: { p in Text("\(p.host.endpoint) 使用明文传输。请仅在可信网络中手动登录。") }
+    }
+
+    private var layoutMenu: some View {
+        Menu {
+            Picker("视图", selection: $layout) {
+                Label("网格", systemImage: "square.grid.2x2").tag("grid")
+                Label("列表", systemImage: "list.bullet").tag("list")
+                Label("分组树", systemImage: "list.bullet.indent").tag("tree")
+            }
+            Divider()
+            Button("SSH 密钥", systemImage: "key") { keyring = true }
+            Button("管理分组", systemImage: "folder") { groups = true }
+            Button("导入与备份", systemImage: "arrow.down.doc") { transfer = true }
+        } label: { Image(systemName: "ellipsis.circle").frame(width: 32, height: 44) }
+        .accessibilityLabel("保险库选项")
+    }
+
+    private var sessions: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack {
+                ForEach(model.sessions) { session in
+                    Button {
+                        model.selection = session.id
+                        model.tab = .terminal
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle().fill(session.state == .online ? Color.mint : Color.secondary)
+                                .frame(width: 8, height: 8)
+                            Text(session.host.name).font(.footnote.weight(.medium)).lineLimit(1)
+                        }.padding(.horizontal, 13).frame(height: 36)
+                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                    }.buttonStyle(.plain)
                 }
             }
-            .overlay { emptyState }
-            .navigationTitle("主机")
-            .searchable(text: $query, prompt: "名称、地址或用户名")
-            .toolbar { Button("添加主机", systemImage: "plus") { editing = Profile() } }
-            .sheet(item: $editing) { profile in HostEditor(profile: profile) }
-            .alert("删除 \(deleting?.host.name ?? "")？", isPresented: Binding(get: { deleting != nil },
-                    set: { if !$0 { deleting = nil } }), presenting: deleting) { profile in
-                Button("删除", role: .destructive) { model.delete(profile) }
-                Button("取消", role: .cancel) {}
-            } message: { _ in Text("将断开该主机的会话并删除本机保存的登录凭据。") }
         }
+    }
+
+    private var tree: some View {
+        let grouped = Dictionary(grouping: results, by: \.group)
+        return LazyVStack(spacing: 12) {
+            ForEach(grouped.keys.sorted(), id: \.self) { group in
+                let entries = grouped[group] ?? []
+                Button {
+                    if !collapsed.insert(group).inserted { collapsed.remove(group) }
+                } label: {
+                    HStack {
+                        Image(systemName: collapsed.contains(group) ? "chevron.right" : "chevron.down")
+                        Text(group.isEmpty ? "未分组" : group)
+                        Spacer()
+                        Text("\(entries.count)").foregroundStyle(.secondary)
+                    }.font(.subheadline.bold()).padding(.vertical, 5)
+                }.buttonStyle(.plain)
+                if !collapsed.contains(group) { hostGrid(entries, cards: false) }
+            }
+        }
+    }
+
+    private func hostGrid(_ entries: [Profile], cards: Bool) -> some View {
+        LazyVGrid(columns: cards ? [GridItem(.adaptive(minimum: 148), spacing: 12)] : [GridItem(.flexible())], spacing: 12) {
+            ForEach(entries) { item in
+                HostCard(profile: item, cards: cards, open: {
+                    if item.host.transport == .telnet { telnet = item }
+                    else { model.open(item, fontSize: fontSize) }
+                }, edit: { editing = item }, remove: { deleting = item })
+            }
+        }
+    }
+}
+
+func showing<Item>(_ item: Binding<Item?>) -> Binding<Bool> {
+    Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
+}
+
+struct SearchBox: View {
+    @Binding var text: String
+    let prompt: String
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(prompt, text: $text).autocorrectionDisabled().textInputAutocapitalization(.never)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+            }
+        }.padding(.horizontal, 12).frame(height: 38)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 13))
+    }
+}
+
+private struct HostCard: View {
+    @Environment(Workspace.self) private var model
+    let profile: Profile
+    let cards: Bool
+    let open: () -> Void
+    let edit: () -> Void
+    let remove: () -> Void
+    private var host: NetcattyCore.Host { profile.host }
+    private var details: String {
+        (host.user.isEmpty ? "" : host.user + "@") + host.address + ":" + String(host.port)
+    }
+    var body: some View {
+        HStack(alignment: cards ? .top : .center, spacing: 6) {
+            Button(action: open) {
+                let layout = cards ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    HStack(spacing: 7) {
+                        Image(systemName: host.transport == .telnet ? "network" : "terminal.fill")
+                            .font(.body).foregroundStyle(Color.clay)
+                            .frame(width: 36, height: 36)
+                            .background(Color.clay.opacity(0.11), in: RoundedRectangle(cornerRadius: 11))
+                        if cards {
+                            Text(host.transport.rawValue.uppercased()).font(.caption2.bold()).foregroundStyle(.secondary)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 4) {
+                            if profile.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Color.clay) }
+                            Text(host.name).font(.headline).lineLimit(1)
+                        }
+                        Text(details).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        if !profile.group.isEmpty || !profile.tags.isEmpty {
+                            Text(([profile.group] + profile.tags).filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.caption2).foregroundStyle(Color.clay).lineLimit(1)
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Menu {
+                Button("编辑", systemImage: "pencil", action: edit)
+                Button(profile.pinned ? "取消置顶" : "置顶", systemImage: "pin") {
+                    var updated = profile
+                    updated.pinned.toggle()
+                    do { try model.save(updated) } catch { model.problem = error.localizedDescription }
+                }
+                Button("复制地址", systemImage: "doc.on.doc") { UIPasteboard.general.string = host.address }
+                Button("删除", systemImage: "trash", role: .destructive, action: remove)
+            } label: { Image(systemName: "ellipsis").frame(width: 26, height: 36) }
+        }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 17))
     }
 }
 
@@ -111,42 +239,113 @@ struct HostEditor: View {
     private var saved: Profile? { model.profiles.first { $0.id == profile.id } }
     private var host: NetcattyCore.Host { profile.host }
 
+    @State private var tagText = ""
+    @State private var port = ""
+    private var valid: Bool {
+        guard let number = Int(port), (1...65535).contains(number), !host.address.isEmpty else { return false }
+        return host.transport == .telnet || (!host.user.isEmpty && (host.identityID != nil || !profile.credential.secret.isEmpty))
+    }
+    private var connection: some View {
+        Section("连接") {
+            Picker("协议", selection: $profile.host.transport) {
+                Text("SSH").tag(NetcattyCore.Host.Transport.ssh)
+                Text("Telnet").tag(NetcattyCore.Host.Transport.telnet)
+            }.pickerStyle(.segmented).onChange(of: host.transport) { _, type in
+                if ["22", "23", ""].contains(port) { port = type == .telnet ? "23" : "22" }
+                profile.host.jumpID = nil
+                profile.host.identityID = nil
+                profile.credential = Credential()
+                profile.host.login = .password
+                profile.host.startup = ""
+                profile.host.user = type == .ssh ? "root" : ""
+            }
+            TextField("名称（可选）", text: $profile.host.label)
+            TextField("主机名或 IP", text: $profile.host.address)
+                .keyboardType(.URL)
+                .accessibilityIdentifier("host.address")
+            HStack {
+                Text("端口")
+                Spacer()
+                TextField("端口", text: $port)
+                    .multilineTextAlignment(.trailing).keyboardType(.numberPad)
+            }
+            if host.transport == .ssh { TextField("用户名", text: $profile.host.user) }
+            else { Text("Telnet 使用明文传输，连接后手动登录。").foregroundStyle(.orange).font(.footnote) }
+        }
+    }
+
+    private var credentials: some View {
+        Section {
+            Picker("认证", selection: $profile.host.login) {
+                Text("密码").tag(NetcattyCore.Host.Login.password)
+                Text("SSH 密钥").tag(NetcattyCore.Host.Login.ed25519)
+            }.pickerStyle(.segmented)
+            if host.login == .password {
+                SecureField("密码", text: $profile.credential.secret).textContentType(.password)
+            } else {
+                Picker("密钥来源", selection: $profile.host.identityID) {
+                    Text("手动填写").tag(UUID?.none)
+                    ForEach(model.shelf.keys) { key in Text(key.name).tag(Optional(key.id)) }
+                }
+                if host.identityID == nil {
+                    if showKey || profile.credential.secret.isEmpty {
+                        TextEditor(text: $profile.credential.secret).font(.caption.monospaced())
+                            .frame(minHeight: 112).onAppear { showKey = true }
+                        Button("隐藏私钥") { showKey = false }.disabled(profile.credential.secret.isEmpty)
+                    } else { Button("编辑已保存的私钥") { showKey = true } }
+                    SecureField("私钥口令（如有）", text: $profile.credential.passphrase)
+                }
+            }
+            Picker("跳板机", selection: $profile.host.jumpID) {
+                Text("直连").tag(UUID?.none)
+                ForEach(model.profiles.filter { $0.host.transport == .ssh && $0.host.jumpID == nil && $0.id != host.id }) { p in
+                    Text(p.host.name).tag(Optional(p.id))
+                }
+            }
+            TextField("启动命令（执行前确认）", text: $profile.host.startup, axis: .vertical)
+        } header: { Text("SSH 登录") } footer: {
+            Text("凭据只保存在本机钥匙串。支持 OpenSSH Ed25519。使用跳板前请先单独连接并验证它的指纹。")
+        }
+    }
+
+    private var preferences: some View {
+        Section("整理与连接选项") {
+            HStack {
+                TextField("分组", text: $profile.group)
+                if !model.shelf.groups.isEmpty {
+                    Menu("选择") {
+                        ForEach(model.shelf.groups, id: \.self) { name in Button(name) { profile.group = name } }
+                    }
+                }
+            }
+            TextField("标签，用逗号分隔", text: $tagText)
+            Toggle("置顶", isOn: $profile.pinned)
+            Stepper("连接超时  \(host.timeout) 秒", value: $profile.host.timeout, in: 5...120, step: 5)
+            if host.transport == .ssh {
+                Stepper(host.keepAlive == 0 ? "TCP 保活关闭" : "TCP 空闲探测  \(host.keepAlive) 秒",
+                        value: $profile.host.keepAlive, in: 0...600, step: 10)
+            }
+        }
+    }
+
+    private func save() {
+        profile.host.port = Int(port) ?? 0
+        profile.host.address = host.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        profile.host.user = host.user.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard host.isValid else { issue = "请检查地址、端口和用户名。"; return }
+        profile.group = profile.group.trimmingCharacters(in: .whitespacesAndNewlines)
+        profile.tags = tagText.components(separatedBy: CharacterSet(charactersIn: ",，"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if host.identityID != nil || host.transport == .telnet { profile.credential = Credential() }
+        do { try model.save(profile); dismiss() } catch { issue = error.localizedDescription }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("连接") {
-                    TextField("名称（可选）", text: $profile.host.label)
-                    TextField("主机名或 IP", text: $profile.host.address)
-                        .keyboardType(.URL)
-                    HStack {
-                        Text("端口")
-                        Spacer()
-                        TextField("22", value: $profile.host.port, format: .number.grouping(.never))
-                            .multilineTextAlignment(.trailing).keyboardType(.numberPad)
-                    }
-                    TextField("用户名", text: $profile.host.user)
-                }
-                Section {
-                    Picker("认证", selection: $profile.host.login) {
-                        Text("密码").tag(NetcattyCore.Host.Login.password)
-                        Text("Ed25519").tag(NetcattyCore.Host.Login.ed25519)
-                    }.pickerStyle(.segmented)
-                    if host.login == .password {
-                        SecureField("密码", text: $profile.credential.secret).textContentType(.password)
-                    } else {
-                        if showKey || profile.credential.secret.isEmpty {
-                            TextEditor(text: $profile.credential.secret)
-                                .font(.caption.monospaced()).frame(minHeight: 112)
-                                .onAppear { showKey = true }
-                            Button("隐藏私钥") { showKey = false }.disabled(profile.credential.secret.isEmpty)
-                        } else {
-                            Button("编辑已保存的私钥") { showKey = true }
-                        }
-                        SecureField("私钥口令（如有）", text: $profile.credential.passphrase)
-                    }
-                } footer: {
-                    Text(host.login == .password ? "登录凭据仅保存在本机钥匙串。" : "请粘贴完整的 OpenSSH 格式 Ed25519 私钥。加密私钥支持 AES-CTR 格式。")
-                }
+                connection
+                if host.transport == .ssh { credentials }
+                preferences
                 if let saved, let fingerprint {
                     Section("已信任的主机指纹") {
                         Text(saved.host.endpoint).font(.caption)
@@ -162,17 +361,22 @@ struct HostEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        do { try model.save(profile); dismiss() } catch { issue = error.localizedDescription }
-                    }.disabled(!host.isValid || profile.credential.secret.isEmpty)
+                ToolbarItem(placement: .confirmationAction) { Button("保存", action: save).disabled(!valid) }
+            }
+            .onChange(of: host.login) {
+                profile.credential = Credential()
+                profile.host.identityID = nil
+                showKey = false
+            }
+            .onChange(of: host.address + "|" + port) {
+                if let saved, host.address != saved.host.address || port != String(saved.host.port) {
+                    profile.credential = Credential()
+                    profile.host.identityID = nil
                 }
             }
-            .onChange(of: host.login) { profile.credential = Credential(); showKey = false }
-            .onChange(of: host.endpoint) { _, _ in
-                if saved != nil { profile.credential = Credential() }
-            }
             .onAppear {
+                port = String(host.port)
+                tagText = profile.tags.joined(separator: ", ")
                 if let saved, let key: String = try? Vault.read("host:" + saved.host.endpoint) {
                     fingerprint = SSHFailure.fingerprint(key)
                 }

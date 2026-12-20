@@ -49,7 +49,7 @@ struct NetcattyWidgets: Widget {
     }
 
     private func status(_ state: NetcattyActivity.ContentState) -> some View {
-        Label(state.phase == .connected ? "SSH 已连接" : "Catty " + state.phase.rawValue,
+        Label(state.phase == .connected ? "已连接" : "Catty " + state.phase.rawValue,
               systemImage: state.phase.symbol)
             .font(.subheadline.weight(.medium)).foregroundStyle(accent)
     }

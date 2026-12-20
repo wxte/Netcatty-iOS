@@ -53,9 +53,36 @@ jobs:
           path: dist/*.ipa
           if-no-files-found: error
 
+  navigation:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise tab layout and Telnet editor on iPhone
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices = json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime in sorted(devices,reverse=True) if ".iOS-" in runtime for d in devices[runtime] if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$device" || true
+          xcodebuild -quiet -skipPackagePluginValidation -project Netcatty.xcodeproj -scheme Netcatty \
+            -configuration Debug -destination "platform=iOS Simulator,id=$device" \
+            -parallel-testing-enabled NO -derivedDataPath build test > ui.log 2>&1 || {
+              grep -E 'error:|fatal:|failed|could not resolve' ui.log | head -50
+              tail -32 ui.log
+              xcrun simctl io "$device" screenshot failure.png || true
+              exit 1
+            }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: navigation-failure
+          path: |
+            ui.log
+            failure.png
+
   preview:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, '[preview] ')
-    needs: [tests, ios]
+    needs: [tests, ios, navigation]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -68,7 +95,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum Netcatty-iOS-unsigned.ipa > SHA256SUMS
-          gh release create "v0.1.0-alpha.${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --prerelease --title "Netcatty 0.1.0 · iOS 预览版 ${GITHUB_RUN_NUMBER}" \
-            --notes "原生 Swift 预览版，支持 iOS 17 及以上。提供 SSH、主机、SFTP、Catty 与灵动岛。IPA 未签名，安装前请同时签名主应用与 NetcattyWidgets 扩展。可与 Flutter 版共存，旧数据不会自动迁移。尚未完成真机验证。" \
+          gh release create "v0.2.0-alpha.${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title "Netcatty 0.2.0 · iOS 预览版 ${GITHUB_RUN_NUMBER}" \
+            --notes "原生 Swift 预览版，支持 iOS 17 及以上。统一五页布局，增加 Telnet、SSH 跳板、保险库导入、加密备份、命令片段、系统监控。安装前请同时签名主应用与 NetcattyWidgets 扩展。旧版请从保险库导出 JSON 再导入。尚未完成真机验证。" \
             Netcatty-iOS-unsigned.ipa SHA256SUMS

@@ -14,6 +14,7 @@ let package = Package(
         .target(name: "NetcattyCore", dependencies: [
             .product(name: "Citadel", package: "Citadel"),
             .product(name: "NIOSSH", package: "swift-nio-ssh"),
+            .product(name: "NIOPosix", package: "swift-nio"),
             .product(name: "NIOCore", package: "swift-nio")
         ]),
         .testTarget(name: "NetcattyCoreTests", dependencies: [

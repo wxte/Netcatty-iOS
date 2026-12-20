@@ -6,6 +6,7 @@ struct ChatScreen: View {
     @Environment(Workspace.self) private var model
     @State private var configuring = false
     @State private var clearing = false
+    @State private var browsing = false
 
     var body: some View {
         NavigationStack {
@@ -14,12 +15,18 @@ struct ChatScreen: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { SessionPicker() }
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
                         Menu {
                             Button("模型设置", systemImage: "slider.horizontal.3") { configuring = true }
+                            Button("存到本机", systemImage: "tray.and.arrow.down") {
+                                do { try SavedChat.save(model.chat); browsing = true }
+                                catch { model.chat.problem = error.localizedDescription }
+                            }.disabled(model.pending === model.chat || model.chat.history.isEmpty)
+                            Button("本机记录", systemImage: "clock") { browsing = true }
                             Button("清空对话", systemImage: "trash", role: .destructive) { clearing = true }
                                 .disabled(model.pending === model.chat)
                         } label: { Image(systemName: "ellipsis.circle") }
+                        Button("完成") { model.dismissChat() }
                     }
                 }
                 .alert("清除当前会话的对话？", isPresented: $clearing) {
@@ -30,6 +37,7 @@ struct ChatScreen: View {
                     }
                     Button("取消", role: .cancel) {}
                 }
+                .sheet(isPresented: $browsing) { SavedChatsView() }
                 .sheet(isPresented: $configuring) {
                     NavigationStack { ModelEditor(settings: model.ai) }
                 }
@@ -68,19 +76,23 @@ private struct ChatBody: View {
                             } else {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Label("Catty", systemImage: "sparkles").font(.footnote.bold()).foregroundStyle(Color.clay)
-                                    Text(verbatim: message.content).textSelection(.enabled).lineSpacing(4)
+                                    CattyAnswer(answer: message.content, chat: chat)
                                     Button("复制回答", systemImage: "doc.on.doc") {
                                         UIPasteboard.general.string = message.content
                                     }.font(.caption)
                                 }
                             }
                         }
-                        if working { ProgressView("正在回答…").font(.footnote) }
+                        if working {
+                            if !chat.partial.isEmpty { Text(verbatim: chat.partial).lineSpacing(4) }
+                            ProgressView("正在回答…").font(.footnote)
+                        }
                         if let issue = chat.problem { Text(issue).font(.footnote).foregroundStyle(.red) }
                         Color.clear.frame(height: 1).id("end")
                     }.padding()
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .onChange(of: chat.partial) { reader.scrollTo("end", anchor: .bottom) }
                 .onChange(of: chat.history.last?.id, initial: true) { reader.scrollTo("end", anchor: .bottom) }
             }
             if chat.excerpt != nil {
@@ -98,9 +110,24 @@ private struct ChatBody: View {
             if let pending = model.pending, pending !== chat {
                 Text("另一个会话正在回答，请稍后再发送。").font(.caption).foregroundStyle(.secondary)
             }
+            if !model.ai.model.isEmpty {
+                Menu {
+                    ForEach(model.ai.models ?? [model.ai.model], id: \.self) { name in
+                        Button(name) {
+                            var next = model.ai
+                            next.model = name
+                            do { try model.configure(next) } catch { chat.problem = error.localizedDescription }
+                        }
+                    }
+                    Button("管理模型", action: configure)
+                } label: {
+                    Label(model.ai.model, systemImage: "chevron.up.chevron.down").font(.caption).lineLimit(1)
+                }.disabled(model.pending != nil).padding(.vertical, 4)
+            }
             HStack(alignment: .bottom, spacing: 12) {
-                if let session = model.active {
+                if let session = model.chatSession {
                     Button {
+                        guard model.chat === chat, model.chatSession === session else { return }
                         chat.excerpt = session.excerpt
                     } label: {
                         Image(systemName: "terminal").font(.title3).frame(width: 34, height: 38)
@@ -138,6 +165,11 @@ struct SettingsScreen: View {
 
     var body: some View {
         Form {
+            Section {
+                Button("打开 Catty", systemImage: "sparkles") { model.tab = .catty }
+            }
+            SettingsExtras()
+            TransferSettings()
             Section("终端") {
                 Stepper("字号  \(Int(fontSize)) pt", value: $fontSize, in: 10...24)
                 Text("长按空白处可粘贴。双击选词、三击选行，拖动手柄调整选区。")
@@ -167,7 +199,7 @@ struct SettingsScreen: View {
                 Text("仅显示连接数和处理状态。后台回答完成或出错时优先使用实时活动，没有实时活动才发送系统通知。后台运行时长由 iOS 决定。")
             }
             Section {
-                LabeledContent("Netcatty", value: "0.1.0 · 预览版")
+                LabeledContent("Netcatty", value: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") + " · 预览版")
                 NavigationLink("开源许可") {
                     ScrollView {
                         Text(verbatim: acknowledgements).font(.caption).textSelection(.enabled).padding()
@@ -175,7 +207,7 @@ struct SettingsScreen: View {
                 }
                 Link("项目与反馈", destination: URL(string: "https://github.com/wxte/Netcatty-iOS")!)
             }
-        }.navigationTitle("设置")
+        }.toolbar(.hidden, for: .navigationBar)
     }
 
     private var acknowledgements: String {
@@ -197,14 +229,28 @@ private struct ModelEditor: View {
                 TextField("HTTPS 接口，例如 https://example.com/v1", text: Binding(
                     get: { settings.endpoint },
                     set: { next in
-                        if next != settings.endpoint { settings.key = "" }
+                        if next != settings.endpoint { settings.key = ""; settings.models = [] }
                         settings.endpoint = next
                     }))
                     .keyboardType(.URL)
                 TextField("模型 ID", text: $settings.model)
+                Toggle("流式显示", isOn: Binding(get: { settings.streaming ?? true },
+                    set: { settings.streaming = $0 }))
+                if let names = settings.models {
+                    ForEach(names, id: \.self) { name in
+                        HStack {
+                            Button(name) { settings.model = name }.buttonStyle(.borderless)
+                            Spacer()
+                            Button("移除", role: .destructive) {
+                                settings.models?.removeAll { $0 == name }
+                                if name == settings.model { settings.model = settings.models?.first ?? "" }
+                            }.buttonStyle(.borderless)
+                        }
+                    }
+                }
                 SecureField("API Key（按服务商要求）", text: $settings.key)
             } header: { Text("OpenAI 兼容服务") } footer: {
-                Text("请填写基础地址或完整的 /chat/completions 地址。修改地址后须重新输入密钥。更改服务配置会取消当前请求并清空会话历史。")
+                Text("请填写基础地址或完整的 /chat/completions 地址。修改地址后须重新输入密钥。修改服务地址或密钥会清空当前对话。保存不同模型 ID 可在对话中切换。")
             }
             if let problem { Text(problem).foregroundStyle(.red) }
         }
@@ -216,6 +262,9 @@ private struct ModelEditor: View {
                     do {
                         settings.endpoint = settings.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
                         settings.model = settings.model.trimmingCharacters(in: .whitespacesAndNewlines)
+                        var names = settings.models ?? []
+                        if !names.contains(settings.model) { names.insert(settings.model, at: 0) }
+                        settings.models = names
                         try model.configure(settings)
                         dismiss()
                     } catch { problem = error.localizedDescription }

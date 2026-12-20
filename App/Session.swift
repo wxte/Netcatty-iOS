@@ -10,19 +10,23 @@ import NetcattyCore
 
     let id = UUID()
     let host: NetcattyCore.Host
-    let terminal: TerminalView
+    let terminal: SessionTerminal
+    var modifiers: Set<TerminalModifier> = []
+    private(set) var pendingStartup: String?
     private let bridge = TerminalBridge()
     private(set) var state = State.connecting
     private(set) var connection: Connection?
+    @ObservationIgnored private var telnet: TelnetConnection?
     var promptKey: String?
     var problem: String?
     @ObservationIgnored private var job: Task<Void, Never>?
-    @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private(set) var generation = UUID()
     @ObservationIgnored private var stdin: AsyncStream<TerminalInput>.Continuation?
 
     init(_ host: NetcattyCore.Host, fontSize: Double) {
         self.host = host
-        terminal = TerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
+        terminal = SessionTerminal(frame: .zero, font: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
+        terminal.session = self
         terminal.inputAccessoryView = nil
         terminal.caretColor = UIColor(red: 0.76, green: 0.36, blue: 0.22, alpha: 1)
         terminal.terminalDelegate = bridge
@@ -38,7 +42,7 @@ import NetcattyCore
         return String(rows.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines).suffix(8000))
     }
 
-    func start(_ credential: Credential, accept key: String? = nil) {
+    func start(_ credential: Credential, accept key: String? = nil, via jump: Profile? = nil) {
         stop()
         let token = generation
         problem = nil
@@ -46,33 +50,54 @@ import NetcattyCore
         let host = self.host
         job = Task { [weak self] in
             do {
-                let entry = "host:" + host.endpoint
-                if let key {
-                    do { try Vault.save(key, as: entry, replace: false) }
-                    catch {
-                        guard let stored: String = try Vault.read(entry) else { throw error }
-                        guard stored == key else { throw SSHFailure.changedHost }
-                    }
-                }
-                let pin: String? = try Vault.read(entry)
-                let link = try await Connection.connect(host: host, credential: credential, pinned: pin)
-                guard let self, token == self.generation else { await link.close(); return }
-                self.connection = link
+                guard let self, token == self.generation else { return }
                 let (stream, input) = AsyncStream.makeStream(of: TerminalInput.self)
                 self.stdin = input
-                try await link.shell(cols: self.bridge.cols, rows: self.bridge.rows, inputs: stream) {
+                let ready: @MainActor () -> Void = {
                     guard self.generation == token else { return }
                     self.state = .online
                     input.yield(.size(self.bridge.cols, self.bridge.rows))
-                } receive: { bytes in
+                    if host.transport == .ssh, !host.startup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.pendingStartup = host.startup
+                    }
+                }
+                let receive: @MainActor ([UInt8]) -> Void = { bytes in
                     guard self.generation == token else { return }
                     self.terminal.feed(byteArray: bytes[...])
+                }
+                if host.transport == .telnet {
+                    let link = try await TelnetConnection.connect(host: host)
+                    guard token == self.generation else { await link.close(); return }
+                    self.telnet = link
+                    try await link.shell(cols: self.bridge.cols, rows: self.bridge.rows, inputs: stream,
+                                         ready: ready, receive: receive)
+                } else {
+                    let entry = "host:" + host.endpoint
+                    if let key {
+                        do { try Vault.save(key, as: entry, replace: false) }
+                        catch {
+                            guard let stored: String = try Vault.read(entry) else { throw error }
+                            guard stored == key else { throw SSHFailure.changedHost }
+                        }
+                    }
+                    let pin: String? = try Vault.read(entry)
+                    let jumpRoute = try jump.map { profile in
+                        let pin: String? = try Vault.read("host:" + profile.host.endpoint)
+                        return JumpRoute(host: profile.host, credential: profile.credential, pinned: pin)
+                    }
+                    let link = try await Connection.connect(host: host, credential: credential, pinned: pin, jump: jumpRoute)
+                    guard token == self.generation else { await link.close(); return }
+                    self.connection = link
+                    try await link.shell(cols: self.bridge.cols, rows: self.bridge.rows, inputs: stream,
+                                         ready: ready, receive: receive)
                 }
                 if token == self.generation { self.stop() }
             } catch {
                 guard let self, token == self.generation else { return }
                 self.stop()
                 switch error {
+                case SSHFailure.untrustedJump:
+                    self.problem = "请先单独连接并验证跳板机。"
                 case SSHFailure.unknownHost(let key):
                     self.promptKey = key
                     self.state = .verifying
@@ -89,7 +114,20 @@ import NetcattyCore
         }
     }
 
+    func resolveStartup(_ run: Bool, for link: Connection) {
+        guard state == .online, link === connection, let command = pendingStartup else { return }
+        pendingStartup = nil
+        if run {
+            modifiers.removeAll()
+            terminal.send(txt: command + (command.hasSuffix("\n") || command.hasSuffix("\r") ? "" : "\r"))
+        }
+    }
+
     func stop() {
+        TerminalPicture.shared.stop(ifShowing: self)
+        pendingStartup = nil
+        modifiers.removeAll()
+        _ = terminal.resignFirstResponder()
         generation = UUID()
         job?.cancel()
         job = nil
@@ -97,6 +135,8 @@ import NetcattyCore
         stdin = nil
         if let connection { Task { await connection.close() } }
         connection = nil
+        if let telnet { Task { await telnet.close() } }
+        telnet = nil
         state = .offline
         promptKey = nil
     }

@@ -1,4 +1,7 @@
 import NIO
+#if canImport(Darwin)
+import Darwin
+#endif
 @preconcurrency import NIOSSH
 import Logging
 import NIOConcurrencyHelpers
@@ -108,6 +111,7 @@ public struct SSHClientSettings: Sendable {
     public var group: EventLoopGroup = MultiThreadedEventLoopGroup.singleton
     internal var channelHandlers: [ChannelHandler & Sendable] = []
     public var connectTimeout: TimeAmount = .seconds(30)
+    public var tcpKeepAliveSeconds: Int = 0
 
     public init(
         host: String,
@@ -169,7 +173,7 @@ final class SSHClientSession: Sendable {
     ) -> EventLoopFuture<Void> {
         let handshakeHandler = ClientHandshakeHandler(
             eventLoop: channel.eventLoop,
-            loginTimeout: .seconds(10)
+            loginTimeout: settings.connectTimeout
         )
         var clientConfiguration = SSHClientConfiguration(
             userAuthDelegate: settings.authenticationMethod(),
@@ -224,10 +228,20 @@ final class SSHClientSession: Sendable {
 //        .channelOption(ChannelOptions.autoRead, value: true)
         .channelOption(ChannelOptions.socket(SocketOptionLevel(SOL_SOCKET), SO_REUSEADDR), value: 1)
         .channelOption(ChannelOptions.socket(SocketOptionLevel(IPPROTO_TCP), TCP_NODELAY), value: 1)
-        
+
+        #if canImport(Darwin)
+        if settings.tcpKeepAliveSeconds > 0 {
+            _ = bootstrap.channelOption(ChannelOptions.socketOption(.so_keepalive), value: 1)
+                .channelOption(ChannelOptions.socket(SocketOptionLevel(IPPROTO_TCP), TCP_KEEPALIVE),
+                               value: Int32(settings.tcpKeepAliveSeconds))
+        }
+        #endif
         return try await bootstrap.connect(host: settings.host, port: settings.port).flatMap { channel in
             channel.pipeline.handler(type: ClientHandshakeHandler.self).flatMap { handshakeHandler in
-                handshakeHandler.authenticated
+                handshakeHandler.authenticated.flatMapErrorThrowing { error in
+                    channel.close(promise: nil)
+                    throw error
+                }
             }.flatMap {
                 channel.pipeline.handler(type: NIOSSHHandler.self)
             }.map { sshHandler in

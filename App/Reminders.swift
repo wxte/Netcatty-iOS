@@ -7,6 +7,7 @@ import NetcattyCore
 final class Reminders {
     typealias Phase = NetcattyActivity.ContentState.Phase
     private var serial: Task<Void, Never>?
+    private var epoch = UUID()
     private let notificationID = "catty.reply"
 
     var showIsland: Bool { UserDefaults.standard.object(forKey: "island") as? Bool ?? true }
@@ -14,6 +15,7 @@ final class Reminders {
 
     func refresh(connections: Int, phase: Phase = .connected, alert: Bool = false,
                  then completion: @escaping () -> Void = {}) {
+        let token = epoch
         let previous = serial
         serial = Task {
             await previous?.value
@@ -35,7 +37,7 @@ final class Reminders {
                 current = try? Activity.request(attributes: NetcattyActivity(started: Date()),
                                                 content: content, pushType: nil)
             }
-            let route = AlertRoute.choose(enabled: enabled && alert,
+            let route = AlertRoute.choose(enabled: enabled && alert && epoch == token,
                                           background: app.applicationState == .background,
                                           live: current != nil)
             let title = phase == .failed ? "Catty 请求失败" : "Catty 已回答"
@@ -50,7 +52,7 @@ final class Reminders {
                 body.sound = .default
                 let request = UNNotificationRequest(identifier: notificationID, content: body, trigger: nil)
                 try? await UNUserNotificationCenter.current().add(request)
-                if app.applicationState == .active { clear() }
+                if app.applicationState == .active || epoch != token { clear() }
             case .none:
                 await current?.update(content)
             }
@@ -58,6 +60,7 @@ final class Reminders {
     }
 
     func clear() {
+        epoch = UUID()
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [notificationID])
         center.removeDeliveredNotifications(withIdentifiers: [notificationID])

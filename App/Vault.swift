@@ -2,16 +2,12 @@ import Foundation
 import Security
 import NetcattyCore
 
-struct Profile: Codable, Identifiable {
-    var host = NetcattyCore.Host()
-    var credential = Credential()
-    var id: UUID { host.id }
-}
-
 struct AISettings: Codable {
     var endpoint = "https://api.openai.com/v1"
     var model = ""
     var key = ""
+    var models: [String]?
+    var streaming: Bool?
 }
 
 enum Vault {
