@@ -30,6 +30,8 @@ final class Workspace {
     let reminders = Reminders()
     @ObservationIgnored private var reply: Task<Void, Never>?
     @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
+    @ObservationIgnored private var pendingExcerpt: String?
+    @ObservationIgnored private var deferredAlert = false
 
     func load() {
         guard !loaded else { return }
@@ -82,9 +84,17 @@ final class Workspace {
 
     func foreground() {
         load()
+        deferredAlert = false
         reminders.clear()
         if pending == nil { phase = .connected }
         refresh()
+    }
+
+    func enterBackground() {
+        if deferredAlert {
+            deferredAlert = false
+            reminders.refresh(connections: online, phase: phase, alert: true)
+        }
     }
 
     func refresh() {
@@ -110,6 +120,8 @@ final class Workspace {
         let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, pending == nil, !ai.model.isEmpty else { return }
         let settings = ai, history = chat.history, excerpt = chat.excerpt
+        deferredAlert = false
+        pendingExcerpt = excerpt
         chat.problem = nil
         chat.draft = ""
         chat.excerpt = nil
@@ -120,7 +132,7 @@ final class Workspace {
         background = UIApplication.shared.beginBackgroundTask(withName: "Catty") { [weak self] in
             Task { @MainActor in
                 guard let self, self.pending === chat else { return }
-                self.cancel()
+                self.cancel(expired: true)
                 chat.problem = "系统分配的后台时间已结束，请回到前台重试。"
             }
         }
@@ -139,11 +151,14 @@ final class Workspace {
                 phase = .failed
             }
             pending = nil
+            pendingExcerpt = nil
             reply = nil
             let taskID = background
             background = .invalid
-            let inBackground = UIApplication.shared.applicationState == .background
-            if !inBackground { phase = .connected }
+            let state = UIApplication.shared.applicationState
+            let inBackground = state == .background
+            deferredAlert = state == .inactive
+            if state == .active { phase = .connected }
             reminders.refresh(connections: online, phase: phase, alert: inBackground) {
                 if taskID != .invalid { UIApplication.shared.endBackgroundTask(taskID) }
             }
@@ -151,13 +166,15 @@ final class Workspace {
     }
 
     private func recoverQuestion(_ chat: Conversation) {
+        chat.excerpt = pendingExcerpt
+        pendingExcerpt = nil
         if chat.history.last?.role == .user {
             let question = chat.history.removeLast().content
             if chat.draft.isEmpty { chat.draft = question }
         }
     }
 
-    func cancel() {
+    func cancel(expired: Bool = false) {
         guard let pending else { return }
         reply?.cancel()
         reply = nil
@@ -167,7 +184,8 @@ final class Workspace {
             UIApplication.shared.endBackgroundTask(background)
             background = .invalid
         }
-        phase = .connected
-        refresh()
+        let shouldAlert = expired && UIApplication.shared.applicationState == .background
+        phase = shouldAlert ? .failed : .connected
+        reminders.refresh(connections: online, phase: phase, alert: shouldAlert)
     }
 }

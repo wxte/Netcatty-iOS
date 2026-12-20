@@ -1,5 +1,5 @@
 {
-  "originHash" : "fe845a8d74d8240cc5931ec141ff890ef80d943f2f3537e6e1a5343661b8762c",
+  "originHash" : "17f3d5ea915bde17dc6cb20517545e7a06c6eb8ec49dcf4edde395de9167a04f",
   "pins" : [
     {
       "identity" : "bigint",
@@ -8,15 +8,6 @@
       "state" : {
         "revision" : "e07e00fa1fd435143a2dcf8b7eec9a7710b2fdfe",
         "version" : "5.7.0"
-      }
-    },
-    {
-      "identity" : "citadel",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/orlandos-nl/Citadel.git",
-      "state" : {
-        "revision" : "ae8562f895de06ccb86fdb1cbb65fd99c8976e12",
-        "version" : "0.12.1"
       }
     },
     {

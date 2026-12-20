@@ -14,72 +14,78 @@ struct HostsView: View {
         }
     }
 
+    private func sessionRow(_ session: Session) -> some View {
+        let tint: Color = session.state == .online ? .mint : .secondary
+        return Button {
+            model.selection = session.id
+            model.tab = .terminal
+        } label: {
+            HStack {
+                Circle().fill(tint).frame(width: 8, height: 8)
+                Text(session.host.name).lineLimit(1).foregroundStyle(Color.primary)
+                Spacer()
+                Text(session.state.rawValue).foregroundStyle(.secondary).font(.caption)
+            }
+        }
+    }
+
+    private func hostRow(_ profile: Profile) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                model.open(profile, fontSize: fontSize)
+            } label: {
+                HStack(spacing: 13) {
+                    Image(systemName: "terminal.fill").font(.title3)
+                        .foregroundStyle(Color.clay).frame(width: 44, height: 44)
+                        .background(Color.clay.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(profile.host.name).font(.headline).lineLimit(1)
+                        Text("\(profile.host.user)@\(profile.host.address):\(String(profile.host.port))")
+                            .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Menu {
+                Button("编辑", systemImage: "pencil") { editing = profile }
+                Button("删除", systemImage: "trash", role: .destructive) { deleting = profile }
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.title3).frame(width: 32, height: 40)
+            }
+        }
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if model.profiles.isEmpty {
+            ContentUnavailableView {
+                Label("添加第一台主机", systemImage: "server.rack")
+            } description: {
+                Text("通过 SSH 打开终端，也可用 SFTP 管理文件。\n登录凭据保存在这台设备的钥匙串中。")
+            } actions: {
+                Button("添加主机", systemImage: "plus") { editing = Profile() }
+                    .buttonStyle(.borderedProminent)
+            }
+        } else if results.isEmpty {
+            ContentUnavailableView.search(text: query)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 if !model.sessions.isEmpty && query.isEmpty {
                     Section("当前会话") {
-                        ForEach(model.sessions) { session in
-                            Button {
-                                model.selection = session.id
-                                model.tab = .terminal
-                            } label: {
-                                HStack {
-                                    Circle().fill(session.state == .online ? Color.mint : Color.secondary)
-                                        .frame(width: 8, height: 8)
-                                    Text(session.host.name).lineLimit(1).foregroundStyle(.primary)
-                                    Spacer()
-                                    Text(session.state.rawValue).foregroundStyle(.secondary).font(.caption)
-                                }
-                            }
-                        }
+                        ForEach(model.sessions) { session in sessionRow(session) }
                     }
                 }
                 if !results.isEmpty {
                     Section("我的主机") {
-                        ForEach(results) { profile in
-                            HStack(spacing: 12) {
-                                Button {
-                                    model.open(profile, fontSize: fontSize)
-                                } label: {
-                                    HStack(spacing: 13) {
-                                        Image(systemName: "terminal.fill").font(.title3)
-                                            .foregroundStyle(.clay).frame(width: 44, height: 44)
-                                            .background(Color.clay.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(profile.host.name).font(.headline).lineLimit(1)
-                                            Text("\(profile.host.user)@\(profile.host.address):\(String(profile.host.port))")
-                                                .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-                                        }
-                                        Spacer(minLength: 0)
-                                    }
-                                    .contentShape(Rectangle())
-                                }.buttonStyle(.plain)
-                                Menu {
-                                    Button("编辑", systemImage: "pencil") { editing = profile }
-                                    Button("删除", systemImage: "trash", role: .destructive) { deleting = profile }
-                                } label: {
-                                    Image(systemName: "ellipsis.circle").font(.title3).frame(width: 32, height: 40)
-                                }
-                            }
-                        }
+                        ForEach(results) { profile in hostRow(profile) }
                     }
                 }
             }
-            .overlay {
-                if model.profiles.isEmpty {
-                    ContentUnavailableView {
-                        Label("添加第一台主机", systemImage: "server.rack")
-                    } description: {
-                        Text("通过 SSH 打开终端，也可用 SFTP 管理文件。\n登录凭据保存在这台设备的钥匙串中。")
-                    } actions: {
-                        Button("添加主机", systemImage: "plus") { editing = Profile() }
-                            .buttonStyle(.borderedProminent)
-                    }
-                } else if results.isEmpty {
-                    ContentUnavailableView.search(text: query)
-                }
-            }
+            .overlay { emptyState }
             .navigationTitle("主机")
             .searchable(text: $query, prompt: "名称、地址或用户名")
             .toolbar { Button("添加主机", systemImage: "plus") { editing = Profile() } }
@@ -139,7 +145,7 @@ struct HostEditor: View {
                         SecureField("私钥口令（如有）", text: $profile.credential.passphrase)
                     }
                 } footer: {
-                    Text(host.login == .password ? "登录凭据仅保存在本机钥匙串。" : "请粘贴完整的 OpenSSH 格式 Ed25519 私钥。")
+                    Text(host.login == .password ? "登录凭据仅保存在本机钥匙串。" : "请粘贴完整的 OpenSSH 格式 Ed25519 私钥。加密私钥支持 AES-CTR 格式。")
                 }
                 if let saved, let fingerprint {
                     Section("已信任的主机指纹") {

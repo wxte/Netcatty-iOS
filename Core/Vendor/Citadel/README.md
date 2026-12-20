@@ -1,0 +1,9 @@
+# Citadel 0.12.1
+
+The input validation limit for encrypted OpenSSH keys accepts up to 256 bcrypt rounds, including 128-round keys. The importer uses the full cost specified by each key.
+
+The app disables the default SFTP operation logger to keep remote paths out of the console. PTY cleanup accepts a channel already closed by the peer and preserves the original error.
+
+[Orlandos Citadel](https://github.com/orlandos-nl/Citadel/tree/ae8562f895de06ccb86fdb1cbb65fd99c8976e12) library targets, distributed under the original [MIT license](LICENSE). Examples, tests and example-only dependencies have been omitted.
+
+Netcatty uses the negotiated SFTP v3 packet format for SSH_FXP_RENAME. The serializer omits the extra flags field when flags are zero. The parser also accepts the v3 format without flags. This avoids SSH_FX_BAD_MESSAGE during upload finalization and rename on strict v3 servers such as AsyncSSH. See [SFTP v3 §6.5](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-6.5). Retest a multichunk upload and a Unicode rename when updating the dependency.

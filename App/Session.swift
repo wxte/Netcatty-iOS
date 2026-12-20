@@ -79,7 +79,7 @@ import NetcattyCore
                 case SSHFailure.changedHost:
                     self.problem = "主机密钥已变化，连接已阻止。请通过可信渠道核实后再到主机设置中重置指纹。"
                 case SSHFailure.invalidKey:
-                    self.problem = "请检查 OpenSSH Ed25519 私钥和口令。"
+                    self.problem = "请检查 OpenSSH Ed25519 私钥和口令。加密私钥支持 AES-CTR 格式。"
                 case let error as Vault.Failure:
                     self.problem = error.localizedDescription
                 default:
@@ -103,7 +103,7 @@ import NetcattyCore
 
     func dispose() {
         stop()
-        terminal.resignFirstResponder()
+        _ = terminal.resignFirstResponder()
         terminal.terminalDelegate = nil
         Self.releaseRenderer(terminal)
     }

@@ -10,6 +10,8 @@
 		098D9FCDB666F7F1BB31E7BB /* NetcattyActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC2D934D0DC3F330FCE253DD /* NetcattyActivity.swift */; };
 		12DB8FBF0011CFF237BA6E50 /* ChatScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EA28130C34003F142C70668 /* ChatScreen.swift */; };
 		1A806DD3B201C31C338A2E6A /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = D80ED44A70015C3189FBE72D /* SwiftTerm */; };
+		35D9447ABBA595FC270A4124 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = ACD67F20686812AC9A92FE8F /* PrivacyInfo.xcprivacy */; };
+		5C5FA89CBE3E38BA86C4A27A /* Acknowledgements.txt in Resources */ = {isa = PBXBuildFile; fileRef = A01A546007921D4D5F114F1D /* Acknowledgements.txt */; };
 		623CF4A091EFDBF62C49D27D /* NetcattyActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC2D934D0DC3F330FCE253DD /* NetcattyActivity.swift */; };
 		63329040CC508D0DD456581C /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 412D0B2BD1523C78A768E980 /* Session.swift */; };
 		75A210E537362C8690BA9DB2 /* HostsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BDF723F2368D237970E2607 /* HostsView.swift */; };
@@ -59,6 +61,8 @@
 		4181A44740D6EB96D98B8E7B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		437970087217772DA1BDB872 /* NetcattyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetcattyApp.swift; sourceTree = "<group>"; };
 		6CAB1807DAF536FF2F451526 /* Core */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Core; path = Core; sourceTree = SOURCE_ROOT; };
+		A01A546007921D4D5F114F1D /* Acknowledgements.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Acknowledgements.txt; sourceTree = "<group>"; };
+		ACD67F20686812AC9A92FE8F /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		C084AC258C5ECCEB8B8FE006 /* NetcattyWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NetcattyWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		C602E92D69E71C285E5C3613 /* Vault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vault.swift; sourceTree = "<group>"; };
 		CA2E30CEA56A7EF18DF73892 /* TerminalScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalScreen.swift; sourceTree = "<group>"; };
@@ -85,12 +89,14 @@
 		5338293853343D774BC4489B /* App */ = {
 			isa = PBXGroup;
 			children = (
+				A01A546007921D4D5F114F1D /* Acknowledgements.txt */,
 				4181A44740D6EB96D98B8E7B /* Assets.xcassets */,
 				3EA28130C34003F142C70668 /* ChatScreen.swift */,
 				15A990486E8294841AD129C7 /* FilesScreen.swift */,
 				0BDF723F2368D237970E2607 /* HostsView.swift */,
 				CA43D6930731AFC0A83F85BA /* Info.plist */,
 				437970087217772DA1BDB872 /* NetcattyApp.swift */,
+				ACD67F20686812AC9A92FE8F /* PrivacyInfo.xcprivacy */,
 				1EE0AB14DFF757D986D4A7A5 /* Reminders.swift */,
 				412D0B2BD1523C78A768E980 /* Session.swift */,
 				CA2E30CEA56A7EF18DF73892 /* TerminalScreen.swift */,
@@ -234,7 +240,9 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5C5FA89CBE3E38BA86C4A27A /* Acknowledgements.txt in Resources */,
 				C97134511A061251AC05E96A /* Assets.xcassets in Resources */,
+				35D9447ABBA595FC270A4124 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -1,5 +1,5 @@
 import SwiftUI
-import SwiftTerm
+import class SwiftTerm.TerminalView
 import NetcattyCore
 
 struct TerminalScreen: View {
@@ -19,7 +19,7 @@ struct TerminalScreen: View {
                                 ForEach(model.sessions) { session in
                                     HStack(spacing: 6) {
                                         Button {
-                                            active.terminal.resignFirstResponder()
+                                            _ = active.terminal.resignFirstResponder()
                                             model.selection = session.id
                                         } label: {
                                             HStack {
@@ -104,6 +104,7 @@ struct TerminalPane: View {
                 }
                 TerminalSurface(terminal: term, fontSize: fontSize)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(session.state == .online)
                     .padding(.horizontal, 5).padding(.top, 5)
                     .background(Color(uiColor: .systemBackground))
                 if session.state == .online {
@@ -124,8 +125,8 @@ struct TerminalPane: View {
                             Image(systemName: "doc.on.clipboard").frame(width: 36, height: 40)
                         }.accessibilityLabel("粘贴")
                         Button {
-                            if term.isFirstResponder { term.resignFirstResponder() }
-                            else { term.becomeFirstResponder() }
+                            if term.isFirstResponder { _ = term.resignFirstResponder() }
+                            else { _ = term.becomeFirstResponder() }
                         } label: {
                             Image(systemName: "keyboard").frame(width: 36, height: 40)
                         }.accessibilityLabel("切换键盘")
@@ -137,9 +138,11 @@ struct TerminalPane: View {
         .onChange(of: session.state, initial: true) {
             if session.state == .online {
                 DispatchQueue.main.async {
-                    if model.tab == .terminal, model.selection == session.id { term.becomeFirstResponder() }
+                    if model.tab == .terminal, model.selection == session.id, session.state == .online {
+                        _ = term.becomeFirstResponder()
+                    }
                 }
-            } else { term.resignFirstResponder() }
+            } else { _ = term.resignFirstResponder() }
         }
     }
 }

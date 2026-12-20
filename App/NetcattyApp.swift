@@ -7,27 +7,36 @@ extension Color {
 
 @main
 struct NetcattyApp: App {
-    @Environment(\.scenePhase) private var scene
     @State private var workspace = Workspace()
-    @AppStorage("island") private var island = true
 
     var body: some Scene {
-        WindowGroup {
-            @Bindable var model = workspace
-            TabView(selection: $model.tab) {
-                HostsView()
-                    .tabItem { Label("主机", systemImage: "server.rack") }.tag(Workspace.Tab.hosts)
-                TerminalScreen()
-                    .tabItem { Label("终端", systemImage: "terminal") }.tag(Workspace.Tab.terminal)
-                FilesScreen()
-                    .tabItem { Label("文件", systemImage: "folder") }.tag(Workspace.Tab.files)
-                ChatScreen()
-                    .tabItem { Label("Catty", systemImage: "sparkles") }.tag(Workspace.Tab.catty)
-                NavigationStack { SettingsScreen() }
-                    .tabItem { Label("设置", systemImage: "gearshape") }.tag(Workspace.Tab.settings)
-            }
-            .tint(.clay)
-            .environment(workspace)
+        WindowGroup { RootView(workspace: workspace).environment(workspace) }
+    }
+}
+
+private struct RootView: View {
+    @Environment(\.scenePhase) private var scene
+    @AppStorage("island") private var island = true
+    @Bindable var workspace: Workspace
+
+    private var tabs: some View {
+        TabView(selection: $workspace.tab) {
+            HostsView()
+                .tabItem { Label("主机", systemImage: "server.rack") }.tag(Workspace.Tab.hosts)
+            TerminalScreen()
+                .tabItem { Label("终端", systemImage: "terminal") }.tag(Workspace.Tab.terminal)
+            FilesScreen()
+                .tabItem { Label("文件", systemImage: "folder") }.tag(Workspace.Tab.files)
+            ChatScreen()
+                .tabItem { Label("Catty", systemImage: "sparkles") }.tag(Workspace.Tab.catty)
+            NavigationStack { SettingsScreen() }
+                .tabItem { Label("设置", systemImage: "gearshape") }.tag(Workspace.Tab.settings)
+        }
+    }
+
+    var body: some View {
+        tabs
+            .tint(Color.clay)
             .disabled(!workspace.loaded)
             .alert("Netcatty", isPresented: Binding(get: { workspace.problem != nil }, set: {
                 if !$0 { workspace.problem = nil }
@@ -37,21 +46,23 @@ struct NetcattyApp: App {
             } message: { Text(workspace.problem ?? "") }
             .onChange(of: scene, initial: true) { _, value in
                 if value == .active { workspace.foreground() }
+                if value == .background { workspace.enterBackground() }
             }
             .onChange(of: workspace.online) { workspace.refresh() }
             .onChange(of: island) { workspace.refresh() }
             .onChange(of: workspace.tab) { previous, _ in
-                if previous == .terminal { workspace.active?.terminal.resignFirstResponder() }
+                if previous == .terminal { _ = workspace.active?.terminal.resignFirstResponder() }
             }
-            .overlay {
-                if scene != .active {
-                    ZStack {
-                        Color(uiColor: .systemBackground).ignoresSafeArea()
-                        Label("Netcatty", systemImage: "terminal.fill")
-                            .font(.title2.bold()).foregroundStyle(.clay)
-                    }.allowsHitTesting(false)
-                }
-            }
+            .overlay { privacyCover }
+    }
+
+    @ViewBuilder private var privacyCover: some View {
+        if scene != .active {
+            ZStack {
+                Color(uiColor: .systemBackground).ignoresSafeArea()
+                Label("Netcatty", systemImage: "terminal.fill")
+                    .font(.title2.bold()).foregroundStyle(Color.clay)
+            }.allowsHitTesting(false)
         }
     }
 }

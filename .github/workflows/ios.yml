@@ -10,9 +10,9 @@ permissions:
   contents: read
 
 jobs:
-  ios:
+  tests:
     runs-on: macos-26
-    timeout-minutes: 35
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,6 +21,14 @@ jobs:
         run: xcodebuild -version && swift --version
       - name: Test core
         run: swift test --package-path Core --quiet
+
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build for iPhone
         run: |
           xcodebuild -quiet -skipPackagePluginValidation -project Netcatty.xcodeproj -scheme Netcatty \
@@ -32,6 +40,8 @@ jobs:
           app=build/Build/Products/Release-iphoneos/Netcatty.app
           test -s "$app/Netcatty"
           test -s "$app/PlugIns/NetcattyWidgets.appex/NetcattyWidgets"
+          test -s "$app/Acknowledgements.txt"
+          plutil -lint "$app/PrivacyInfo.xcprivacy"
           mkdir -p dist/Payload
           cp -R "$app" dist/Payload/
           cd dist
@@ -42,3 +52,23 @@ jobs:
           name: Netcatty-iOS-unsigned
           path: dist/*.ipa
           if-no-files-found: error
+
+  preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, '[preview] ')
+    needs: [tests, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Netcatty-iOS-unsigned
+      - name: Publish unsigned GitHub preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum Netcatty-iOS-unsigned.ipa > SHA256SUMS
+          gh release create "v0.1.0-alpha.${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title "Netcatty 0.1.0 · iOS 预览版 ${GITHUB_RUN_NUMBER}" \
+            --notes "原生 Swift 预览版，支持 iOS 17 及以上。提供 SSH、主机、SFTP、Catty 与灵动岛。IPA 未签名，安装前请同时签名主应用与 NetcattyWidgets 扩展。可与 Flutter 版共存，旧数据不会自动迁移。尚未完成真机验证。" \
+            Netcatty-iOS-unsigned.ipa SHA256SUMS

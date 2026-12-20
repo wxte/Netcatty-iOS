@@ -51,7 +51,7 @@ private struct ChatBody: View {
                     LazyVStack(alignment: .leading, spacing: 20) {
                         if chat.history.isEmpty {
                             VStack(alignment: .leading, spacing: 14) {
-                                Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(.clay)
+                                Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(Color.clay)
                                 Text("有什么想问的？").font(.title2.bold())
                                 Text("可以问我命令的用法，或附上终端输出一起排查问题。只有你主动附上的内容才会发给模型。")
                                     .font(.subheadline).foregroundStyle(.secondary)
@@ -67,7 +67,7 @@ private struct ChatBody: View {
                                     .frame(maxWidth: .infinity, alignment: .trailing)
                             } else {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    Label("Catty", systemImage: "sparkles").font(.footnote.bold()).foregroundStyle(.clay)
+                                    Label("Catty", systemImage: "sparkles").font(.footnote.bold()).foregroundStyle(Color.clay)
                                     Text(verbatim: message.content).textSelection(.enabled).lineSpacing(4)
                                     Button("复制回答", systemImage: "doc.on.doc") {
                                         UIPasteboard.general.string = message.content
@@ -168,9 +168,20 @@ struct SettingsScreen: View {
             }
             Section {
                 LabeledContent("Netcatty", value: "0.1.0 · 预览版")
+                NavigationLink("开源许可") {
+                    ScrollView {
+                        Text(verbatim: acknowledgements).font(.caption).textSelection(.enabled).padding()
+                    }.navigationTitle("开源许可")
+                }
                 Link("项目与反馈", destination: URL(string: "https://github.com/wxte/Netcatty-iOS")!)
             }
         }.navigationTitle("设置")
+    }
+
+    private var acknowledgements: String {
+        guard let url = Bundle.main.url(forResource: "Acknowledgements", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return "GPL-3.0-or-later" }
+        return text
     }
 }
 
@@ -183,9 +194,13 @@ private struct ModelEditor: View {
     var body: some View {
         Form {
             Section {
-                TextField("HTTPS 接口，例如 https://example.com/v1", text: $settings.endpoint)
+                TextField("HTTPS 接口，例如 https://example.com/v1", text: Binding(
+                    get: { settings.endpoint },
+                    set: { next in
+                        if next != settings.endpoint { settings.key = "" }
+                        settings.endpoint = next
+                    }))
                     .keyboardType(.URL)
-                    .onChange(of: settings.endpoint) { settings.key = "" }
                 TextField("模型 ID", text: $settings.model)
                 SecureField("API Key（按服务商要求）", text: $settings.key)
             } header: { Text("OpenAI 兼容服务") } footer: {
