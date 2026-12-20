@@ -28,14 +28,15 @@ struct TaskComposer: View {
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(item.rawValue).foregroundStyle(.primary)
+                                    Text(item.rawValue).fontWeight(.medium).foregroundStyle(Color.primary)
                                     Text(item.panels.map(\.rawValue).joined(separator: " · "))
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(.footnote).foregroundStyle(Color.secondary)
                                 }
                                 Spacer()
                                 Image(systemName: panels == Set(item.panels) ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(Color.clay)
                             }.contentShape(Rectangle())
-                        }
+                        }.buttonStyle(.plain)
                     }
                     DisclosureGroup("自选检查项（\(panels.count)）") {
                         ForEach(SystemPanel.allCases, id: \.self) { panel in
@@ -73,7 +74,7 @@ struct TaskComposer: View {
             }
             .safeAreaInset(edge: .bottom) {
                 VStack {
-                    if model.ai.model.isEmpty { Text("先在 Catty 中配置模型。").font(.footnote) }
+                    if model.ai.model.isEmpty { Text("请先在 Catty 中配置模型。").font(.footnote) }
                     if count > CattyWorkflow.maximum { Text("请减少会话或检查项。").font(.footnote) }
                     Button {
                         guard let workflow, targets.count == sources.count, model.chat === chat else { return }
@@ -82,7 +83,7 @@ struct TaskComposer: View {
                         model.ask(chat, workflow: workflow, targets: sources, taskPrompt: "自动任务 · \(targets.count) 台 · \(count) 步\n" + instruction)
                         dismiss()
                     } label: {
-                        Label("运行 \(count) 步", systemImage: "play.fill").frame(maxWidth: .infinity)
+                        Label(count == 0 ? "运行任务" : "运行 \(count) 步", systemImage: "play.fill").frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent).controlSize(.large)
                         .disabled(model.ai.model.isEmpty || workflow == nil || sources.count != targets.count ||
                                   model.pending != nil || chat.excerpt != nil)

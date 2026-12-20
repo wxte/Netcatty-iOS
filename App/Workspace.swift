@@ -47,6 +47,10 @@ final class Workspace {
         chatPresented = true
     }
     func dismissChat() { chatPresented = false }
+    func showPending() {
+        guard let pending else { return }
+        showChat(for: sessions.first { chats[$0.id] === pending }?.id)
+    }
     func chooseChat(_ sessionID: UUID?) {
         chatTarget = sessions.first { $0.id == sessionID }?.id
     }
@@ -121,6 +125,17 @@ final class Workspace {
                     preview.profiles.append(p)
                 }
                 shelf = preview
+                if ProcessInfo.processInfo.arguments.contains("-NetcattyAnswerFixture") {
+                    let steps: [CattyStep] = CattyWorkflow.Template.health.panels.map { panel in
+                        var step = CattyStep(.inspect(panel), confirming: false)
+                        step.state = .done
+                        return step
+                    }
+                    general.history = [
+                        ChatMessage(.user, "检查下服务器"),
+                        ChatMessage(.assistant, "### 巡检报告（模拟数据）\n- **负载** 近 1 分钟为 0.23，运行平稳。\n- **磁盘** 根目录已使用 46%，剩余 54%。\n- **进程与服务** 未发现异常。", steps: steps)
+                    ]
+                }
                 loaded = true
                 return
             }

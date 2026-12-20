@@ -47,6 +47,16 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["综合巡检"].firstMatch.waitForExistence(timeout: 8) ||
                       app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "综合巡检")).firstMatch.exists)
         capture("tasks")
+        app.terminate()
+        app.launchArguments.append("-NetcattyAnswerFixture")
+        app.launch()
+        XCTAssertTrue(chat.waitForExistence(timeout: 12))
+        chat.tap()
+        let answer = app.buttons["catty.copyAnswer"].firstMatch
+        XCTAssertTrue(answer.waitForExistence(timeout: 10))
+        let rawHeading = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "### 巡检报告"))
+        XCTAssertEqual(rawHeading.count, 0)
+        capture("answer")
     }
 
     @MainActor
@@ -67,6 +77,7 @@ final class NavigationTests: XCTestCase {
         capture("vault")
         let baseline = home.frame
         let top = first.frame.midY
+        let leading = first.frame.minX
         for (index, page) in ["terminal", "files", "snippets", "settings", "hosts", "files", "hosts"].enumerated() {
             let button = app.buttons["nav." + page].firstMatch
             guard button.waitForExistence(timeout: 8), button.isHittable else {
@@ -89,6 +100,7 @@ final class NavigationTests: XCTestCase {
             XCTAssertEqual(bar.midY, baseline.midY, accuracy: 1, page)
             XCTAssertEqual(bar.height, baseline.height, accuracy: 1, page)
             XCTAssertEqual(position.midY, top, accuracy: 2, page)
+            XCTAssertEqual(position.minX, leading, accuracy: 1, page)
         }
         app.buttons["addHost"].firstMatch.tap()
         let telnet = app.buttons["Telnet"].firstMatch

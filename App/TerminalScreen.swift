@@ -86,7 +86,7 @@ struct TerminalScreen: View {
                 old.transferKeyboard = false
                 old.pendingPaste = nil
             }
-            if !split.contains(where: { $0 == model.selection }) { split = [] }
+            // A third tab temporarily covers the split. Returning to either pane restores it.
         }
         .onChange(of: model.sessions.map(\.id)) { _, ids in
             if !Set(split).isSubset(of: Set(ids)) { split = [] }

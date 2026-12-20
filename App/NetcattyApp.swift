@@ -25,6 +25,7 @@ private struct RootView: View {
     @Bindable var workspace: Workspace
 
     @AppStorage("appearance") private var appearance = "system"
+    @State private var chatHeight = PresentationDetent.large
     @State private var opened: Set<Workspace.Tab> = [.hosts]
     private var pages: [(Workspace.Tab, String, String)] {
         [(.hosts, "保险库", "server.rack"), (.terminal, "终端", "terminal"),
@@ -104,12 +105,13 @@ private struct RootView: View {
             workspace.quickInput = ""
         }) { QuickSwitcher().presentationDetents([.large]) }
         .sheet(isPresented: $workspace.chatPresented, onDismiss: {
+            chatHeight = .large
             if workspace.connectAfterChat {
                 workspace.connectAfterChat = false
                 workspace.switcherPresented = true
             }
         }) {
-            ChatScreen().presentationDetents([.large, .fraction(0.68)]).presentationDragIndicator(.visible)
+            ChatScreen().presentationDetents([.large, .fraction(0.68)], selection: $chatHeight).presentationDragIndicator(.visible)
         }
     }
 
@@ -199,14 +201,14 @@ struct PageHeader<Trailing: View>: View {
     }
     var body: some View {
         HStack(spacing: 8) {
+            Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1).accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("page.title." + title)
             if title == "保险库" {
                 Button { workspaceMenu = true } label: {
                     Image(systemName: "sidebar.left").frame(width: 34, height: 44)
                 }.accessibilityLabel("工作区").accessibilityIdentifier("vault.menu")
                     .sheet(isPresented: $workspaceMenu) { VaultMenu() }
             }
-            Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1).accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("page.title." + title)
             Spacer(minLength: 6)
             trailing
         }

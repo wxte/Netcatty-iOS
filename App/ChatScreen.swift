@@ -118,7 +118,7 @@ private struct ChatBody: View {
                                     CattyAnswer(answer: message.content, chat: chat)
                                     Button("复制回答", systemImage: "doc.on.doc") {
                                         UIPasteboard.general.string = message.content
-                                    }.font(.caption)
+                                    }.font(.caption).accessibilityIdentifier("catty.copyAnswer")
                                 }
                             }
                         }
@@ -149,7 +149,8 @@ private struct ChatBody: View {
                 }.padding(.horizontal)
             }
             if let pending = model.pending, pending !== chat {
-                Text("另一个会话正在回答，请稍后再发送。").font(.caption).foregroundStyle(.secondary)
+                Button("查看进行中的任务", systemImage: "arrow.right.circle") { model.showPending() }
+                    .font(.footnote).padding(.vertical, 5)
             }
             if !working {
                 HStack {

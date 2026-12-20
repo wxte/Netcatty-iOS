@@ -37,7 +37,7 @@ struct HostsView: View {
     private var results: [Profile] {
         model.profiles.filter { p in
             let terms = [p.host.name, p.host.address, p.host.user, p.group, p.host.transport.rawValue] + p.tags
-            return (filter.isEmpty || p.tags.contains(filter) || p.group == filter) &&
+            return (filter.isEmpty || p.tags.contains(filter) || p.group == filter || p.group.hasPrefix(filter + "/")) &&
                 (query.isEmpty || terms.joined(separator: " ").localizedCaseInsensitiveContains(query))
         }.sorted { a, b in
             if a.pinned != b.pinned { return a.pinned }
@@ -292,7 +292,7 @@ struct HostsView: View {
     }
 
     private func hostGrid(_ entries: [Profile], cards: Bool) -> some View {
-        LazyVGrid(columns: cards ? [GridItem(.adaptive(minimum: 148), spacing: 12)] : [GridItem(.flexible())], spacing: 12) {
+        LazyVGrid(columns: cards ? [GridItem(.adaptive(minimum: 158), spacing: 12, alignment: .top)] : [GridItem(.flexible())], spacing: 12) {
             ForEach(entries) { item in
                 HostCard(profile: item, cards: cards, singleTap: singleTap, open: {
                     if item.host.transport == .telnet { telnet = item }
@@ -349,9 +349,10 @@ private struct HostCard: View {
         (host.user.isEmpty ? "" : host.user + "@") + host.address + ":" + String(host.port)
     }
     var body: some View {
-        HStack(alignment: cards ? .top : .center, spacing: 6) {
+        let arrangement = cards ? AnyLayout(ZStackLayout(alignment: .topTrailing)) : AnyLayout(HStackLayout(spacing: 4))
+        arrangement {
             Button(action: singleTap ? open : edit) {
-                let layout = cards ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+                let layout = cards ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
                 layout {
                     HStack(spacing: 7) {
                         Image(systemName: host.transport == .telnet ? "network" : "terminal.fill")
@@ -364,15 +365,15 @@ private struct HostCard: View {
                             }
                         }
                         if cards {
-                            Text(host.transport.rawValue.uppercased()).font(.caption2.bold()).foregroundStyle(.secondary)
+                            Text(host.transport.rawValue.uppercased()).font(.caption2.bold()).foregroundStyle(.secondary).lineLimit(1)
                         }
-                    }
+                    }.padding(.trailing, cards ? 38 : 0)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 4) {
                             if profile.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Color.clay) }
-                            Text(host.name).font(.headline).lineLimit(1)
+                            Text(host.name).font(.headline).lineLimit(1).truncationMode(.middle)
                         }
-                        Text(details).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        Text(verbatim: details).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         if !profile.group.isEmpty || !profile.tags.isEmpty {
                             Text(([profile.group] + profile.tags).filter { !$0.isEmpty }.joined(separator: " · "))
                                 .font(.caption2).foregroundStyle(Color.clay).lineLimit(1)
@@ -391,8 +392,8 @@ private struct HostCard: View {
                 }
                 Button("复制地址", systemImage: "doc.on.doc") { UIPasteboard.general.string = host.address }
                 Button("删除", systemImage: "trash", role: .destructive, action: remove)
-            } label: { Image(systemName: "ellipsis").frame(width: 30, height: 40) }
-        }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            } label: { Image(systemName: "ellipsis").frame(width: 40, height: 40).contentShape(Rectangle()) }
+        }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: cards ? .topLeading : .leading)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 17))
     }
 }
