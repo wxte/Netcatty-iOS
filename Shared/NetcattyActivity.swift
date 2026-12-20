@@ -8,9 +8,29 @@ struct NetcattyActivity: ActivityAttributes {
         var sessionID: UUID?
         var hostName: String?
         var preview: String?
+        var detail: String?
+        var workStarted: Date?
         var destination: URL? {
             let section = phase == .connected ? "terminal" : "catty"
             return URL(string: "netcatty-ios://\(section)/" + (sessionID?.uuidString ?? "general"))
+        }
+        var status: String {
+            switch phase {
+            case .connected: return "终端已连接"
+            case .working: return "Catty 处理中"
+            case .approval: return "Catty 等你确认"
+            case .finished: return "Catty 已回答"
+            case .failed: return "Catty 请求失败"
+            }
+        }
+        var compactStatus: String {
+            switch phase {
+            case .connected: return connections > 99 ? "99+" : String(connections)
+            case .working: return "处理"
+            case .approval: return "确认"
+            case .finished: return "完成"
+            case .failed: return "失败"
+            }
         }
         enum Phase: String, Codable {
             case connected = "已连接"

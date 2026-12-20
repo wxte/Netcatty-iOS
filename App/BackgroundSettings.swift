@@ -48,13 +48,14 @@ struct PageBackground: View {
             GeometryReader { size in
                 Image(uiImage: image).resizable().scaledToFill()
                     .frame(width: size.size.width, height: size.size.height, alignment: alignment)
-                    .clipped().opacity(alpha)
+                    .clipped().opacity(min(0.30, max(0.02, alpha)))
             }.allowsHitTesting(false).accessibilityHidden(true)
         }
     }
 }
 
 struct BackgroundSettings: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("image.alpha") private var alpha = 0.12
     @AppStorage("image.position") private var position = 4
     @AppStorage("image.scope") private var scope = "terminal"
@@ -64,10 +65,15 @@ struct BackgroundSettings: View {
     var body: some View {
         Form {
             Section {
-                ZStack {
-                    Color(uiColor: .secondarySystemGroupedBackground)
-                    Text(verbatim: "Netcatty\n~ $ echo hello\nhello").font(.body.monospaced())
-                }.frame(height: 170).overlay { PageBackground(terminal: true, preview: true) }
+                Text(verbatim: "Netcatty\n~ $ echo hello\nhello")
+                    .font(.body.monospaced()).lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, minHeight: 170, alignment: .leading)
+                    .background { PageBackground(terminal: true, preview: true) }
+                    .background(Color(uiColor: .secondarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .accessibilityLabel("终端背景预览")
                 PhotosPicker(selection: $photo, matching: .images) { Label("选择背景图片", systemImage: "photo") }
                 if busy { ProgressView() }
                 if BackgroundStore.shared.image != nil {
@@ -75,13 +81,18 @@ struct BackgroundSettings: View {
                 }
             } footer: { Text("图片只保存在本机。为保留文字对比度，最高不透明度为 30%。") }
             Section("显示范围") {
-                Picker("范围", selection: $scope) {
-                    Text("仅终端").tag("terminal")
-                    Text("全部主页").tag("all")
-                    Text("关闭").tag("off")
-                }.pickerStyle(.segmented)
+                if typeSize.isAccessibilitySize {
+                    scopePicker.pickerStyle(.inline)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        scopePicker.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
+                        scopePicker.pickerStyle(.menu)
+                    }.frame(maxWidth: .infinity)
+                }
                 LabeledContent("不透明度", value: alpha.formatted(.percent.precision(.fractionLength(0))))
                 Slider(value: $alpha, in: 0.02...0.3, step: 0.01)
+                    .accessibilityLabel("背景不透明度")
+                    .accessibilityValue(alpha.formatted(.percent.precision(.fractionLength(0))))
             }
             Section("图片对齐") {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3)) {
@@ -90,9 +101,10 @@ struct BackgroundSettings: View {
                             position = i
                         } label: {
                             Image(systemName: position == i ? "circle.inset.filled" : "circle")
-                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                         }.buttonStyle(.borderless)
                             .accessibilityLabel(["左上","上","右上","左","居中","右","左下","下","右下"][i])
+                            .accessibilityAddTraits(position == i ? .isSelected : [])
                     }
                 }
             }
@@ -101,6 +113,14 @@ struct BackgroundSettings: View {
         .disabled(busy)
         .onChange(of: photo) { _, item in if let item { change(item) } }
         .alert("无法处理图片，请重试", isPresented: $failed) { Button("好") {} }
+    }
+
+    private var scopePicker: some View {
+        Picker("范围", selection: $scope) {
+            Text("仅终端").tag("terminal")
+            Text("全部主页").tag("all")
+            Text("关闭").tag("off")
+        }
     }
 
     private func change(_ item: PhotosPickerItem?) {

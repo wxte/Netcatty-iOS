@@ -6,10 +6,29 @@ enum TerminalModifier: String { case control = "Ctrl", alt = "Alt", shift = "Shi
 @MainActor final class SessionTerminal: TerminalView {
     weak var session: Session?
     weak var workspace: Workspace?
+
+    // SwiftTerm can handle taps in mouse mode or select text without asking for
+    // first responder. Observe its recognizers without competing with them.
+    func installPaneSelection() {
+        for gesture in gestureRecognizers ?? [] where gesture is UITapGestureRecognizer || gesture is UILongPressGestureRecognizer {
+            gesture.addTarget(self, action: #selector(selectTouchedPane(_:)))
+        }
+    }
+    @objc private func selectTouchedPane(_ gesture: UIGestureRecognizer) {
+        guard gesture.state == .began || gesture.state == .ended, let session, session.state == .online else { return }
+        workspace?.selectPane(session)
+    }
+    private var acceptsInput: Bool {
+        guard let session, let workspace else { return false }
+        return workspace.tab == .terminal && !workspace.chatPresented && !workspace.switcherPresented
+            && workspace.active === session && session.state == .online && session.pendingPaste == nil
+    }
+    override var hasText: Bool { acceptsInput || super.hasText }
     override func becomeFirstResponder() -> Bool {
         guard let session, let workspace, workspace.tab == .terminal, !workspace.chatPresented,
-              session.state == .online else { return false }
-        if workspace.selection != session.id { workspace.selection = session.id }
+              !workspace.switcherPresented, window != nil, session.state == .online else { return false }
+        workspace.selectPane(session)
+        guard acceptsInput else { return false }
         return super.becomeFirstResponder()
     }
     private func consume() -> Set<TerminalModifier> {
@@ -18,6 +37,7 @@ enum TerminalModifier: String { case control = "Ctrl", alt = "Alt", shift = "Shi
         return flags
     }
     override func insertText(_ text: String) {
+        guard acceptsInput else { return }
         let flags = consume()
         guard !flags.isEmpty, text.utf8.count == 1 else { super.insertText(text); return }
         controlModifier = flags.contains(.control)
@@ -28,16 +48,25 @@ enum TerminalModifier: String { case control = "Ctrl", alt = "Alt", shift = "Shi
         metaModifier = false
     }
     override func deleteBackward() {
+        guard acceptsInput else { return }
         if consume().contains(.alt) { send(txt: "\u{1b}") }
         super.deleteBackward()
     }
     override func paste(_ sender: Any?) {
-        guard session?.state == .online else { return }
+        guard acceptsInput, let session else { return }
         _ = consume()
+        if UserDefaults.standard.bool(forKey: "terminal.confirmPaste"), let text = UIPasteboard.general.string {
+            if text.contains(where: \.isNewline) {
+                session.pendingPaste = .init(text: text, generation: session.generation)
+            } else {
+                session.pasteConfirmed(text)
+            }
+            return
+        }
         super.paste(sender)
     }
     func press(_ key: String) {
-        guard let session, session.state == .online, workspace?.selection == session.id else { return }
+        guard acceptsInput, let session else { return }
         if let flag = TerminalModifier(rawValue: key) {
             if !session.modifiers.insert(flag).inserted { session.modifiers.remove(flag) }
             return
@@ -49,6 +78,9 @@ enum TerminalModifier: String { case control = "Ctrl", alt = "Alt", shift = "Shi
             return
         }
         switch key {
+        case "Enter" where flags.isEmpty:
+            if markedTextRange != nil { unmarkText() }
+            insertText("\n")
         case "F1","F2","F3","F4":
             let suffix = ["F1": "P","F2": "Q","F3": "R","F4": "S"][key] ?? "P"
             send(txt: parameter == 1 ? "\u{1b}O" + suffix : "\u{1b}[1;\(parameter)" + suffix)
@@ -63,14 +95,17 @@ enum TerminalModifier: String { case control = "Ctrl", alt = "Alt", shift = "Shi
         case "Home": sendKeyHome()
         case "End": sendKeyEnd()
         case "Tab" where flags.contains(.shift): send(txt: "\u{1b}[Z")
+        case "PgUp", "PgDn", "Del":
+            let number = key == "Del" ? 3 : (key == "PgUp" ? 5 : 6)
+            let modifier = parameter == 1 ? "" : ";\(parameter)"
+            send(txt: "\u{1b}[\(number)\(modifier)~")
         default:
             let sequences = ["Esc":"\u{1b}", "Tab":"\t", "Ctrl+C":"\u{03}", "Ctrl+D":"\u{04}",
-                             "Ctrl+L":"\u{0c}", "Ctrl+Z":"\u{1a}", "PgUp":"\u{1b}[5~",
-                             "PgDn":"\u{1b}[6~", "Del":"\u{1b}[3~", "Enter":"\r"]
+                             "Ctrl+L":"\u{0c}", "Ctrl+Z":"\u{1a}", "Enter":"\r"]
             if let value = sequences[key] {
                 send(txt: (flags.contains(.alt) ? "\u{1b}" : "") + value)
-            } else if key.utf8.count == 1 && !flags.isEmpty {
-                session.modifiers = flags
+            } else if key.utf8.count == 1 {
+                if !flags.isEmpty { session.modifiers = flags }
                 insertText(key)
             } else { send(txt: key) }
         }
@@ -87,11 +122,15 @@ struct TerminalKeyBar: View {
     @AppStorage("terminal.keys") private var order = KeyOrder.initial
     @AppStorage("terminal.twoRows") private var twoRows = true
     @Environment(\.verticalSizeClass) private var height
-    private var count: Int { twoRows && height != .compact ? 2 : 1 }
+    @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric(relativeTo: .subheadline) private var scaledHeight: CGFloat = 36
+    private var keyHeight: CGFloat { min(52, max(36, scaledHeight)) }
+    private var count: Int { twoRows && height != .compact && !type.isAccessibilitySize ? 2 : 1 }
     private func button(_ key: String) -> some View {
         let armed = TerminalModifier(rawValue: key).map { session.modifiers.contains($0) } ?? false
         return Button { session.terminal.press(key) } label: {
-            Text(key).fontWeight(.medium).lineLimit(1).padding(.horizontal, 7).frame(minWidth: 53, minHeight: 32)
+            Text(verbatim: key).fontWeight(.medium).lineLimit(1).minimumScaleFactor(0.65)
+                .padding(.horizontal, 8).frame(minWidth: 48, minHeight: keyHeight)
                 .foregroundStyle(armed ? Color.white : Color.primary)
                 .background(armed ? Color.clay : Color(uiColor: .secondarySystemFill), in: Capsule())
         }.accessibilityAddTraits(armed ? .isSelected : [])
@@ -99,21 +138,22 @@ struct TerminalKeyBar: View {
     var body: some View {
         HStack(spacing: 5) {
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHGrid(rows: Array(repeating: GridItem(.fixed(33), spacing: 5), count: count), spacing: 5) {
+                LazyHGrid(rows: Array(repeating: GridItem(.fixed(keyHeight), spacing: 5), count: count), spacing: 5) {
                     ForEach(order.components(separatedBy: "\n"), id: \.self) { key in button(key) }
                 }
-            }.frame(height: count == 2 ? 72 : 34)
+            }.frame(height: count == 2 ? 2 * keyHeight + 5 : keyHeight)
             Divider().frame(height: 26)
             Button { session.terminal.paste(nil) } label: {
-                Image(systemName: "doc.on.clipboard").frame(width: 33, height: 40)
+                Image(systemName: "doc.on.clipboard").frame(width: 40, height: 44)
             }.accessibilityLabel("粘贴")
             Button {
                 let term = session.terminal
                 if term.isFirstResponder { _ = term.resignFirstResponder() }
                 else { _ = term.becomeFirstResponder() }
-            } label: { Image(systemName: "keyboard").frame(width: 34, height: 40) }
+            } label: { Image(systemName: "keyboard").frame(width: 40, height: 44) }
             .accessibilityLabel("切换键盘")
-        }.font(.subheadline).buttonStyle(.plain).padding(.horizontal, 8).padding(.vertical, 4)
+        }.font(.subheadline).dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .buttonStyle(.plain).padding(.horizontal, 8).padding(.vertical, 4)
     }
 }
 
@@ -140,6 +180,7 @@ struct TerminalPreferences: View {
     @AppStorage("terminal.focus") private var autoFocus = true
     @AppStorage("terminal.secure") private var secure = false
     @AppStorage("terminal.mouse") private var mouse = true
+    @AppStorage("terminal.confirmPaste") private var confirmPaste = false
     @State private var text = ""
     private var keys: [String] { order.split(separator: "\n").map(String.init) }
 
@@ -157,6 +198,7 @@ struct TerminalPreferences: View {
                 Toggle("两排快捷键", isOn: $twoRows)
                 Toggle("连接成功后打开键盘", isOn: $autoFocus)
                 Toggle("使用安全键盘", isOn: $secure)
+                Toggle("粘贴多行文本前确认", isOn: $confirmPaste)
                 Toggle("终端接收鼠标事件", isOn: $mouse)
             }
             Section {

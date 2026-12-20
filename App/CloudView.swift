@@ -242,7 +242,7 @@ struct CloudView: View {
                     Text(sync.message).font(.footnote).foregroundStyle(sync.failure ? Color.red : Color.secondary)
                 }
             } header: { Text("双向同步") } footer: {
-                Text("只同步主机、登录凭据、密钥、代理、分组和片段。不上传 AI 密钥、聊天记录或已信任指纹。首次同步前建议先导出一份加密备份。")
+                Text("同步主机、身份与登录凭据、密钥、代理、分组、片段、脚本和笔记。不上传 AI 密钥、聊天记录或已信任指纹。首次同步前建议先导出一份加密备份。")
             }
             Section {
                 Picker("存储服务", selection: $draft.service.provider) {
@@ -270,7 +270,10 @@ struct CloudView: View {
                 }
                 SecureField(provider == .gist ? "GitHub Gist 令牌" : provider == .s3 ? "Secret Access Key" : "应用密码",
                             text: $draft.service.secret)
-                if provider == .gist { GistLogin(token: $draft.service.secret) }
+                if provider == .gist {
+                    GistLogin(token: $draft.service.secret)
+                    DesktopGists(service: $draft.service)
+                }
                 TextField(provider == .gist ? "私密 Gist ID，留空新建" : "netcatty-vault.json", text: $draft.service.record)
                 SecureField("保险库主密码", text: $draft.password)
                 SecureField("再次输入主密码", text: $confirmation)
@@ -314,12 +317,65 @@ struct CloudView: View {
             Button("保存并同步") { sync.configure(draft, model: model) }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("请确认 \(provider.rawValue) 的账户和路径。同步会将包括登录凭据的保险库加密后合并到云端，也会应用另一端的修改与删除。切换目标将重新建立同步基线。")
+            Text("请确认 \(provider.rawValue) 的账户和路径。同步会将包括登录凭据、笔记及保留的桌面记录的保险库加密后合并到云端，也会应用另一端的修改与删除。切换目标将重新建立同步基线。")
         }
         .confirmationDialog("仅处理有冲突的修改，其他变更照常合并", isPresented: $resolve, titleVisibility: .visible) {
             Button("冲突时保留本机修改") { sync.run(model, resolution: .local) }
             Button("冲突时保留云端修改") { sync.run(model, resolution: .remote) }
             Button("取消", role: .cancel) {}
         }
+    }
+}
+
+private struct DesktopGists: View {
+    @Binding var service: RemoteBackup
+    @State private var searching = false
+    @State private var candidates = [String]()
+    @State private var message: String?
+    @State private var discovery: Task<Void, Never>?
+    @State private var generation = UUID()
+    var body: some View {
+        Button {
+            let current = service
+            let token = UUID()
+            generation = token
+            message = nil
+            candidates = []
+            searching = true
+            discovery = Task {
+                do {
+                    let ids = try await current.discoverGists()
+                    guard !Task.isCancelled, generation == token, service.secret == current.secret else { return }
+                    candidates = ids
+                    message = ids.isEmpty ? "没有找到匹配的私密保险库，可手动填写 ID。" : "选择要同步的保险库，再点保存并同步。"
+                } catch {
+                    guard !Task.isCancelled, generation == token else { return }
+                    message = error.localizedDescription
+                }
+                searching = false
+            }
+        } label: {
+            HStack {
+                Label("查找桌面版保险库", systemImage: "magnifyingglass")
+                if searching { ProgressView() }
+            }
+        }.disabled(searching || service.secret.isEmpty)
+        .onChange(of: service.secret) { reset() }
+        .onDisappear { reset() }
+        if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+        ForEach(candidates, id: \.self) { id in
+            Button {
+                service.record = id
+            } label: {
+                Label(id, systemImage: service.record == id ? "checkmark.circle.fill" : "lock.doc").font(.caption.monospaced())
+            }
+        }
+    }
+    private func reset() {
+        discovery?.cancel()
+        generation = UUID()
+        candidates = []
+        searching = false
+        message = nil
     }
 }

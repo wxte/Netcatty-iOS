@@ -20,8 +20,18 @@ class Server(asyncssh.SSHServer):
 
 async def echo(proc):
     if proc.command is not None:
-        assert proc.command == 'df -hP'
-        proc.stdout.write('fixture-read token=dummy-secret\n')
+        # Match only the app's built-in queries. The fixture never executes commands.
+        if proc.command == 'df -hP':
+            name = 'read'
+        elif "printf 'uptime='" in proc.command:
+            name = 'overview'
+        elif 'ps -eo pid=' in proc.command:
+            name = 'processes'
+        elif 'systemctl --no-pager' in proc.command:
+            name = 'services'
+        else:
+            raise AssertionError('unexpected fixture request')
+        proc.stdout.write(f'fixture-{name} token=dummy-secret\n')
         await proc.stdout.drain()
         proc.exit(0)
         return

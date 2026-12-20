@@ -72,6 +72,9 @@ public struct Shelf: Codable, Sendable {
         set { savedProxies = newValue }
     }
     public var groups: [String] = []
+    var savedNotes: [VaultNote]?
+    var savedNoteGroups: [String]?
+    var desktop: DesktopVault?
     // Stored atomically with the shelf in Keychain. Excluded from archive and cloud snapshots.
     public var syncAccount: UUID?
     public var syncCheckpoint: Data?
@@ -97,7 +100,9 @@ public struct Shelf: Codable, Sendable {
         var result = [Profile]()
         for id in host.jumpIDs {
             guard let target = profiles.first(where: { $0.id == id }), target.host.transport == .ssh,
-                  result.isEmpty || target.host.proxy == nil else { throw ArchiveError.missingJump }
+                  result.isEmpty || target.host.proxy == nil,
+                  target.host.jumpIDs.isEmpty || target.host.jumpIDs == result.map(\.id)
+            else { throw ArchiveError.missingJump }
             var hop = try resolved(target)
             guard !hop.credential.secret.isEmpty else { throw ArchiveError.missingKey }
             // The target stores the complete ordered path, including any shared prefix.
@@ -107,8 +112,11 @@ public struct Shelf: Codable, Sendable {
         return result
     }
 
-    public var total: Int { profiles.count + keys.count + snippets.count + proxies.count }
-    public var summary: String { "\(profiles.count) 台主机 · \(keys.count) 个密钥 · \(snippets.count) 个片段 · \(proxies.count) 个代理" }
+    public var total: Int { profiles.count + keys.count + snippets.count + proxies.count + notes.count + preservedCount }
+    public var summary: String {
+        let counts = "\(profiles.count) 台主机 · \(keys.count) 个密钥 · \(snippets.count) 个片段 · \(proxies.count) 个代理 · \(notes.count) 条笔记"
+        return preservedCount > 0 ? counts + " · \(preservedCount) 条桌面端记录" : counts
+    }
 
     // Keep existing records. Resolve references via imported IDs only, never by label.
     public func importing(_ data: Data, password: String = "") throws -> ImportResult {
@@ -119,9 +127,42 @@ public struct Shelf: Codable, Sendable {
         typealias Row = [String: Any]
         guard data.count <= 16_777_216 else { throw ArchiveError.tooLarge }
         let plain = try VaultArchive.open(data, password: password)
-        guard let root = try JSONSerialization.jsonObject(with: plain) as? Row,
-              root["hosts"] is [Row] || root["snippets"] is [Row] || root["keys"] is [Row] else {
+        guard var root = try JSONSerialization.jsonObject(with: plain) as? Row,
+              (DesktopVault.nativeTables + ["identities", "groupConfigs", "notes"]).contains(where: { root[$0] is [Row] }) else {
             throw ArchiveError.invalid
+        }
+        let prior = syncing ? [:] : snapshot(portable: true)
+        let defaults = try DesktopDefaults(root)
+        var generatedHostIDs = Set<String>()
+        if !syncing {
+            if let rows = root["hosts"] as? [Row] {
+                root["hosts"] = rows.map(defaults.portableHost)
+            }
+            // Older manual exports sometimes omit IDs. Assign one before preserving metadata.
+            for name in ["hosts", "snippets", "notes"] {
+                guard let entries = root[name] as? [Row] else { continue }
+                root[name] = entries.map { row -> Row in
+                    var row = row
+                    if (row["id"] as? String ?? "").isEmpty {
+                        let id = UUID().uuidString
+                        row["id"] = id
+                        if name == "hosts" { generatedHostIDs.insert(id) }
+                    }
+                    return row
+                }
+            }
+            // A desktop identifier must never be rebound to a different login,
+            // proxy or hop on a repeated manual import.
+            for name in ["hosts", "keys", "proxyProfiles", "identities", "groupConfigs", "snippets"] {
+                let existing = try SyncTable(prior, name)
+                let key = name == "groupConfigs" ? "path" : "id"
+                var ids = Set<String>()
+                for row in root[name] as? [Row] ?? [] {
+                    guard let id = row[key] as? String, !id.isEmpty else { continue }
+                    guard ids.insert(id).inserted else { throw SyncFailure.identity }
+                    if let before = existing.rows[id], !sameJSON(before, row) { throw SyncFailure.identity }
+                }
+            }
         }
         var next = self, skipped = 0
         var hostMapping = [String: UUID](), keyMapping = [String: UUID]()
@@ -131,7 +172,8 @@ public struct Shelf: Codable, Sendable {
         for source in root["keys"] as? [Row] ?? [] {
             let id = identifier(source)
             let value = text(source["privateKey"])
-            guard !value.isEmpty, !id.isEmpty, keyMapping[id] == nil else { skipped += 1; continue }
+            guard !value.isEmpty, !value.hasPrefix("enc:v1:"), !id.isEmpty, keyMapping[id] == nil,
+                  !text(source["passphrase"]).hasPrefix("enc:v1:") else { skipped += 1; continue }
             if !syncing, let existing = next.keys.first(where: { $0.credential.secret == value }) {
                 keyMapping[id] = existing.id
                 skipped += 1
@@ -146,19 +188,9 @@ public struct Shelf: Codable, Sendable {
             }
         }
         let proxies = root["proxyProfiles"] as? [Row] ?? []
-        func decodeProxy(_ fields: Row) -> ProxySettings? {
-            guard let kind = ProxySettings.Kind(rawValue: text(fields["type"])) else { return nil }
-            var relay = ProxySettings()
-            relay.type = kind
-            relay.host = text(fields["host"])
-            relay.port = fields["port"] as? Int ?? 0
-            relay.username = text(fields["username"])
-            relay.password = text(fields["password"])
-            return relay.valid ? relay : nil
-        }
         for source in proxies {
             let id = identifier(source)
-            guard !id.isEmpty, let fields = source["config"] as? Row, let config = decodeProxy(fields),
+            guard !id.isEmpty, let fields = source["config"] as? Row, let config = defaults.proxy(fields),
                   !next.proxies.contains(where: { $0.id == id }) else { skipped += 1; continue }
             var entry = ProxyEntry()
             entry.id = id
@@ -167,14 +199,23 @@ public struct Shelf: Codable, Sendable {
             if entry.label.isEmpty { entry.label = config.host }
             next.proxies.append(entry)
         }
-        for source in root["hosts"] as? [Row] ?? [] {
+        for record in root["hosts"] as? [Row] ?? [] {
+            guard let source = defaults.host(record) else { skipped += 1; continue }
             let id = identifier(source)
             var p = Profile()
             p.host.address = text(source["hostname"]).trimmingCharacters(in: .whitespacesAndNewlines)
             p.host.label = text(source["label"])
             p.host.user = text(source["username"])
             if let port = source["port"] { p.host.port = (port as? Int) ?? Int(text(port)) ?? 0 }
-            let chain = (source["hostChain"] as? Row)?["hostIds"] as? [String] ?? []
+            let chain: [String]
+            if let route = source["hostChain"], !(route is NSNull) {
+                guard let ids = (route as? Row)?["hostIds"] as? [String], ids.allSatisfy({ !$0.isEmpty })
+                else { skipped += 1; continue }
+                chain = ids
+            } else if !text(source["hostChaining"]).isEmpty {
+                skipped += 1
+                continue
+            } else { chain = [] }
             let proto = text(source["protocol"]).lowercased()
             if proto == "telnet" {
                 p.host.transport = .telnet
@@ -190,7 +231,7 @@ public struct Shelf: Codable, Sendable {
                 config = data
             }
             if let config, !(config is NSNull) {
-                guard let fields = config as? Row, let relay = decodeProxy(fields), chain.isEmpty else { skipped += 1; continue }
+                guard let fields = config as? Row, let relay = defaults.proxy(fields), chain.isEmpty else { skipped += 1; continue }
                 if !proxyID.isEmpty {
                     guard next.proxies.contains(where: { $0.id == proxyID && $0.config == relay }) else { skipped += 1; continue }
                     p.host.proxyProfileID = proxyID
@@ -255,27 +296,47 @@ public struct Shelf: Codable, Sendable {
             }
         } while available.count != next.profiles.count
         for source in root["snippets"] as? [Row] ?? [] {
+            // Desktop automation (JavaScript/Python) must never reach the terminal paste path.
+            guard source["kind"] as? String == "snippet" ||
+                    (source["kind"] == nil && source["language"] == nil && source["trigger"] == nil)
+            else { continue }
             let command = text(source["command"]), name = text(source["label"])
             guard !command.isEmpty, syncing || !next.snippets.contains(where: { $0.command == command && $0.name == name })
             else { skipped += 1; continue }
             var item = Snippet()
             item.name = name.isEmpty ? "片段" : name
             item.command = command
-            item.group = text(source["group"])
+            item.group = text(source["package"] ?? source["group"])
             item.sourceID = source["id"] as? String
             next.snippets.append(item)
         }
-        next.groups = Array(Set(groups + (root["customGroups"] as? [String] ?? []) + next.profiles.map(\.group)))
+        var noteIDs = Set(next.notes.map(\.id))
+        for row in root["notes"] as? [Row] ?? [] {
+            guard let note = VaultNote(row: row), noteIDs.insert(note.id).inserted else { skipped += 1; continue }
+            next.notes.append(note)
+        }
+        var groupNames = Set<String>()
+        next.noteGroups = (noteGroups + (root["noteGroups"] as? [String] ?? []))
+            .filter { !$0.isEmpty && groupNames.insert($0).inserted }
+        let configured = (root["groupConfigs"] as? [Row] ?? []).compactMap { $0["path"] as? String }
+        next.groups = Array(Set(groups + (root["customGroups"] as? [String] ?? []) + configured + next.profiles.map(\.group)))
             .filter { !$0.isEmpty }.sorted()
+        if !generatedHostIDs.isEmpty {
+            let accepted = Set(next.profiles.compactMap(\.sourceID))
+            root["hosts"] = (root["hosts"] as? [Row] ?? []).filter {
+                !generatedHostIDs.contains(identifier($0)) || accepted.contains(identifier($0))
+            }
+        }
+        next.desktop = try DesktopVault(source: root, native: next.nativeSnapshot(), prior: prior)
         return ImportResult(shelf: next, added: next.total - total, skipped: skipped)
     }
 
     public func archive(password: String) throws -> Data {
         guard !password.isEmpty else { throw ArchiveError.password }
-        return try VaultArchive.seal(JSONSerialization.data(withJSONObject: snapshot()), password: password)
+        return try VaultArchive.seal(JSONSerialization.data(withJSONObject: snapshot(portable: true)), password: password)
     }
 
-    func snapshot() -> [String: Any] {
+    func nativeSnapshot() -> [String: Any] {
         typealias Row = [String: Any]
         let hostIDs = Dictionary(profiles.map { ($0.id, $0.sourceID ?? $0.id.uuidString) }, uniquingKeysWith: { a, _ in a })
         let keyIDs = Dictionary(keys.map { ($0.id, $0.sourceID ?? $0.id.uuidString) }, uniquingKeysWith: { a, _ in a })
@@ -315,8 +376,9 @@ public struct Shelf: Codable, Sendable {
             return row
         }
         let commands: [Row] = snippets.map { ["id": $0.sourceID ?? $0.id.uuidString, "command": $0.command,
-                                               "label": $0.name, "group": $0.group, "noAutoRun": true] }
-        return ["hosts": hostRows, "keys": keyRows, "proxyProfiles": shared, "snippets": commands, "customGroups": groups]
+                                               "label": $0.name, "package": $0.group, "group": $0.group, "noAutoRun": true] }
+        return ["hosts": hostRows, "keys": keyRows, "proxyProfiles": shared, "snippets": commands,
+                "customGroups": groups, "notes": notes.map(\.row), "noteGroups": noteGroups]
     }
 }
 
@@ -363,7 +425,7 @@ enum VaultArchive {
         let box = try AES.GCM.seal(raw, using: key)
         var meta: [String: Any] = [
             "version": version, "updatedAt": Int(Date().timeIntervalSince1970 * 1000),
-            "deviceId": device, "deviceName": "Netcatty iOS", "appVersion": "0.3.0",
+            "deviceId": device, "deviceName": "Netcatty iOS", "appVersion": "0.4.0",
             "algorithm": "AES-256-GCM", "kdf": "PBKDF2", "kdfIterations": 600_000,
             "salt": salt.base64EncodedString(), "iv": Data(box.nonce).base64EncodedString()
         ]

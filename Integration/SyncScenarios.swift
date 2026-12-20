@@ -52,4 +52,21 @@ func checkCatty(_ connection: Connection) async throws {
     }
     precondition(response == "Read complete")
     print("Catty mock model -> SSH tool -> redacted output -> mock model passed")
+    let textOnly = CattyClient { request in
+        let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+        precondition(body["tools"] == nil && body["tool_choice"] == nil)
+        let messages = body["messages"] as! [[String: String]]
+        let input = messages.map { $0["content"] ?? "" }.joined()
+        for item in ["overview", "read", "processes", "services"] {
+            precondition(input.contains("fixture-" + item))
+        }
+        precondition(!input.contains("dummy-secret"))
+        return (Data(#"{"choices":[{"finish_reason":"stop","message":{"content":"巡检完成"}}]}"#.utf8), 200)
+    }
+    let summary = try await textOnly.assist(to: "检查下服务器", history: [], endpoint: "https://fixture.invalid",
+        model: "text-only", apiKey: "", excerpt: nil, effort: nil, mode: .automatic, identities: [], progress: nil) { tool in
+        try await connection.performCatty(tool)
+    }
+    precondition(summary == "巡检完成")
+    print("Catty automatic four-panel SSH health check with a text-only provider passed")
 }

@@ -22,10 +22,16 @@ struct SyncResponse: Sendable {
         }
     }
 
+    static func allowsQuery(_ request: URLRequest) -> Bool {
+        guard let url = request.url, let query = url.query else { return true }
+        return request.httpMethod == "GET" && url.host == "api.github.com" && url.port == nil &&
+            url.path == "/gists" && query.wholeMatch(of: #/per_page=100&page=[1-9][0-9]*/#) != nil
+    }
+
     static let live: SyncTransport = { request in
         guard let url = request.url, url.scheme?.lowercased() == "https",
               url.host?.isEmpty == false, url.user == nil, url.password == nil,
-              url.query == nil, url.fragment == nil else { throw RemoteBackup.Problem.endpoint }
+              allowsQuery(request), url.fragment == nil else { throw RemoteBackup.Problem.endpoint }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForResource = 90
         configuration.urlCache = nil

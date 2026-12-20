@@ -17,6 +17,23 @@ struct HostsView: View {
     @State private var groups = false
     @State private var collapsed = Set<String>()
 
+    @State private var path = ""
+    @State private var cloud = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var filtering: Bool { !query.isEmpty || !filter.isEmpty }
+
+    private func add() {
+        var item = Profile()
+        item.group = path
+        editing = item
+    }
+
+    private func quick() {
+        model.releaseKeyboard()
+        model.quickInput = query
+        model.switcherPresented = true
+    }
+
     private var results: [Profile] {
         model.profiles.filter { p in
             let terms = [p.host.name, p.host.address, p.host.user, p.group, p.host.transport.rawValue] + p.tags
@@ -38,15 +55,24 @@ struct HostsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let profiles = results
+        let folders = HostFolders(groups: filtering ? [] : model.shelf.groups, profiles: profiles)
+        return VStack(spacing: 0) {
             PageHeader("保险库") {
                 ChatButton()
                 layoutMenu
-                Button { editing = Profile() } label: { Image(systemName: "plus").frame(width: 32, height: 44) }
+                Button(action: add) { Image(systemName: "plus.circle.fill").font(.title2).frame(width: 36, height: 44) }
                     .accessibilityIdentifier("addHost").accessibilityLabel("添加主机")
             }
             HStack {
-                SearchBox(text: $query, prompt: "名称、主机、分组或标签")
+                SearchBox(text: $query, prompt: "搜索或输入 user@host")
+                    .submitLabel(.go)
+                    .onSubmit { quick() }
+                Button(action: quick) {
+                    Image(systemName: "bolt.fill").font(.headline)
+                        .frame(width: 38, height: 38)
+                        .background(Color.clay.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+                }.accessibilityLabel("快速连接").accessibilityIdentifier("quick.open")
                 if !filters.isEmpty {
                     Menu {
                         Button("全部主机") { filter = "" }
@@ -60,23 +86,36 @@ struct HostsView: View {
             if !filter.isEmpty {
                 Button("\(filter)  ×") { filter = "" }.font(.caption.bold()).buttonStyle(.bordered)
             }
-            if model.profiles.isEmpty && model.sessions.isEmpty {
-                EmptyPage(symbol: "server.rack", title: "添加第一台主机",
-                          subtitle: "新建 SSH 或 Telnet 连接，也可以导入旧版导出的保险库。",
-                          primary: "添加主机", action: { editing = Profile() },
-                          secondary: "导入保险库", more: { transfer = true }, controls: 58)
-            } else {
-                ScrollView {
-                    VStack(spacing: 15) {
-                        if !model.sessions.isEmpty && query.isEmpty { sessions }
-                        if results.isEmpty { ContentUnavailableView.search(text: query) }
-                        else if layout == "tree" { tree }
-                        else { hostGrid(results, cards: layout == "grid") }
-                    }.padding(.horizontal, 16).padding(.bottom, 24)
-                }.scrollDismissesKeyboard(.immediately)
-            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if !model.sessions.isEmpty && query.isEmpty { sessions }
+                    if !query.isEmpty && QuickConnect.parse(query) != nil {
+                        Button(action: quick) {
+                            Label("连接到 \(query)", systemImage: "bolt").lineLimit(1).truncationMode(.middle)
+                        }.buttonStyle(.bordered)
+                    }
+                    if filtering && profiles.isEmpty { ContentUnavailableView.search(text: query.isEmpty ? filter : query) }
+                    else if folders.paths.isEmpty && model.profiles.isEmpty {
+                        welcome
+                        VStack(spacing: 0) {
+                            shortcut("快速连接", "bolt", "临时登录，不保存主机", quick)
+                            Divider().padding(.leading, 60)
+                            shortcut("云同步", "icloud", "WebDAV、GitHub Gist、S3") { cloud = true }
+                            Divider().padding(.leading, 60)
+                            shortcut("导入保险库", "square.and.arrow.down", "从桌面版或旧版的备份迁移") { transfer = true }
+                        }.background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+                    }
+                    else if layout == "tree" { tree(folders) }
+                    else if filtering { hostGrid(profiles, cards: layout == "grid" && !typeSize.isAccessibilitySize) }
+                    else { directory(folders) }
+                }.padding(.horizontal, 16).padding(.vertical, 8).padding(.bottom, 16)
+            }.scrollDismissesKeyboard(.immediately)
         }
         .onChange(of: filters) { if !filters.contains(filter) { filter = "" } }
+        .onChange(of: folders.paths) { _, paths in
+            if !filtering && !paths.contains(path) { path = "" }
+        }
+        .sheet(isPresented: $cloud) { NavigationStack { CloudView() } }
         .sheet(item: $editing) { HostEditor(profile: $0) }
         .sheet(isPresented: $keyring) { NavigationStack { KeyRingView() } }
         .sheet(isPresented: $transfer) { NavigationStack { ArchiveView() } }
@@ -133,22 +172,109 @@ struct HostsView: View {
         }
     }
 
-    private var tree: some View {
-        let grouped = Dictionary(grouping: results, by: \.group)
-        return LazyVStack(spacing: 12) {
-            ForEach(grouped.keys.sorted(), id: \.self) { group in
-                let entries = grouped[group] ?? []
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            NetcattyMark()
+            VStack(alignment: .leading, spacing: 6) {
+                Text("连接第一台主机").font(.title2.bold())
+                Text("保存常用的 SSH 或 Telnet 主机，也可以直接接入桌面版保险库。")
+                    .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Button(action: add) { Label("新建主机", systemImage: "plus").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+        }
+        .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+        .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(Color.secondary.opacity(0.12)) }
+    }
+
+    private func shortcut(_ title: String, _ icon: String, _ description: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.headline).foregroundStyle(Color.clay).frame(width: 34)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.headline)
+                    Text(description).font(.footnote).foregroundStyle(.secondary)
+                }.fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+            }.padding(14).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private func sectionHeading(_ label: String, _ total: Int) -> some View {
+        HStack {
+            Text(label).font(.subheadline.bold())
+            Spacer()
+            Text("\(total)").font(.caption.monospacedDigit())
+        }.foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private func directory(_ folders: HostFolders) -> some View {
+        let paths = folders.children(of: path)
+        let items = folders.rows[path] ?? []
+        if !folders.paths.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Button("全部主机") { path = "" }.accessibilityIdentifier("folder.root")
+                    ForEach(HostFolders.ancestors(path), id: \.self) { p in
+                        Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.secondary)
+                        Button(String(p.split(separator: "/").last ?? "")) { path = p }
+                            .foregroundStyle(p == path ? Color.primary : Color.clay)
+                    }
+                }.font(.subheadline.bold()).frame(minHeight: 32)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if !paths.isEmpty {
+            sectionHeading("分组", paths.count)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 290 : 154), spacing: 10)], spacing: 10) {
+                ForEach(paths, id: \.self) { p in
+                    Button { path = p } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "folder.fill").font(.headline)
+                                .foregroundStyle(Color.clay).frame(width: 36, height: 36)
+                                .background(Color.clay.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(String(p.split(separator: "/").last ?? "")).font(.subheadline.bold())
+                                    .lineLimit(1).truncationMode(.middle)
+                                Text("\(folders.counts[p] ?? 0) 台主机").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 15))
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+        if !items.isEmpty {
+            sectionHeading("主机", items.count)
+            hostGrid(items, cards: layout == "grid" && !typeSize.isAccessibilitySize)
+        } else if paths.isEmpty {
+            Button("在此添加主机", systemImage: "plus", action: add).buttonStyle(.bordered)
+        }
+    }
+
+    private func tree(_ folders: HostFolders) -> some View {
+        LazyVStack(spacing: 12) {
+            ForEach(folders.expanded(except: collapsed), id: \.self) { group in
+                let inset = CGFloat(min(4, group.filter { $0 == "/" }.count)) * 12
                 Button {
                     if !collapsed.insert(group).inserted { collapsed.remove(group) }
                 } label: {
                     HStack {
                         Image(systemName: collapsed.contains(group) ? "chevron.right" : "chevron.down")
-                        Text(group.isEmpty ? "未分组" : group)
+                        Text(String(group.split(separator: "/").last ?? ""))
                         Spacer()
-                        Text("\(entries.count)").foregroundStyle(.secondary)
-                    }.font(.subheadline.bold()).padding(.vertical, 5)
+                        Text("\(folders.counts[group] ?? 0)").foregroundStyle(.secondary)
+                    }.font(.subheadline.bold()).padding(.vertical, 6).padding(.leading, inset).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                if !collapsed.contains(group) { hostGrid(entries, cards: false) }
+                if !collapsed.contains(group), let entries = folders.rows[group] {
+                    hostGrid(entries, cards: false).padding(.leading, inset + 8)
+                }
+            }
+            if let ungrouped = folders.rows[""] {
+                sectionHeading("未分组", ungrouped.count)
+                hostGrid(ungrouped, cards: false)
             }
         }
     }
@@ -204,7 +330,7 @@ struct SearchBox: View {
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
             }
-        }.padding(.horizontal, 12).frame(height: 38)
+        }.padding(.horizontal, 12).frame(minHeight: 40)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 13))
     }
 }
@@ -265,7 +391,7 @@ private struct HostCard: View {
                 }
                 Button("复制地址", systemImage: "doc.on.doc") { UIPasteboard.general.string = host.address }
                 Button("删除", systemImage: "trash", role: .destructive, action: remove)
-            } label: { Image(systemName: "ellipsis").frame(width: 26, height: 36) }
+            } label: { Image(systemName: "ellipsis").frame(width: 30, height: 40) }
         }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 17))
     }

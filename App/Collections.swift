@@ -6,6 +6,7 @@ import class SwiftTerm.TerminalView
 struct SnippetsView: View {
     @Environment(Workspace.self) private var model
     @Environment(\.dismiss) private var dismiss
+    var onConnect: (() -> Void)? = nil
     @State private var query = ""
     @State private var edit: Snippet?
     @State private var remove: Snippet?
@@ -24,13 +25,20 @@ struct SnippetsView: View {
     }
     private var sections: [String: [Snippet]] { Dictionary(grouping: matches, by: \.group) }
 
+    private func connect() {
+        if let onConnect { onConnect() }
+        else { model.switcherPresented = true }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             PageHeader("片段") {
-                SessionPicker()
-                Button { edit = Snippet() } label: { Image(systemName: "plus").frame(width: 32, height: 44) }
+                SessionPicker(onConnect: connect)
+                Button { edit = Snippet() } label: { Image(systemName: "plus").frame(width: 40, height: 44) }
                     .accessibilityLabel("新建片段")
-                if model.tab == .terminal { Button("完成") { dismiss() } }
+                if onConnect != nil {
+                    Button("完成") { dismiss() }.lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                }
             }
             SearchBox(text: $query, prompt: "搜索名称、命令或分组").padding(.horizontal, 16).padding(.vertical, 10)
             if matches.isEmpty {
@@ -46,6 +54,7 @@ struct SnippetsView: View {
                         }
                     }
                 }.contentMargins(.top, 0, for: .scrollContent)
+                    .scrollDismissesKeyboard(.interactively)
             }
         }
         .sheet(item: $edit) { SnippetEditor(item: $0) }
@@ -80,15 +89,17 @@ struct SnippetsView: View {
             HStack {
                 Spacer()
                 if let s = model.active, s.state == .online {
-                    Button("发送到 \(s.host.name)", systemImage: "paperplane") {
+                    Button {
                         run = SnippetTarget(item: item, session: s, generation: s.generation)
-                    }.buttonStyle(.bordered).controlSize(.small)
+                    } label: {
+                        Label("发送到 \(s.host.name)", systemImage: "paperplane")
+                            .lineLimit(2).truncationMode(.middle)
+                    }.buttonStyle(.bordered)
                         .disabled(item.command.unicodeScalars.contains {
                             CharacterSet.controlCharacters.contains($0) && $0.value != 10 && $0.value != 13
                         })
                 } else {
-                    Button("选择主机") { if model.tab == .terminal { dismiss() }; model.tab = .hosts }
-                        .buttonStyle(.bordered).controlSize(.small)
+                    Button("选择主机", action: connect).buttonStyle(.bordered)
                 }
             }
         }.padding(.vertical, 4)
@@ -96,10 +107,13 @@ struct SnippetsView: View {
 
     private func send(_ target: SnippetTarget, enter: Bool) {
         let s = target.session
-        guard s.state == .online, s.generation == target.generation, model.active === s else { error = true; return }
-        s.terminal.pasteText(target.item.command)
-        if enter { s.terminal.send(txt: "\r") }
-        if model.tab == .terminal { dismiss() }
+        guard s.state == .online, s.generation == target.generation, model.active === s,
+              !model.chatPresented, model.tab == (onConnect == nil ? .snippets : .terminal) else {
+            error = true
+            return
+        }
+        s.pasteConfirmed(target.item.command, enter: enter)
+        if onConnect != nil { dismiss() }
         else { model.tab = .terminal }
     }
 }
@@ -248,28 +262,33 @@ struct GroupManager: View {
     @State private var name = ""
     @State private var old: String?
     private var newName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var index: HostFolders { HostFolders(groups: model.shelf.groups, profiles: model.profiles) }
+    private var valid: Bool {
+        if let old { return !model.shelf.hasDesktopDefaults(old) && model.shelf.canMoveGroup(old, to: newName) }
+        return HostFolders.valid(newName) && !index.paths.contains(newName)
+    }
     var body: some View {
         Form {
             Section(old.map { "重命名「\($0)」" } ?? "新增分组") {
-                TextField("分组名称", text: $name)
+                TextField("分组名称，例如 生产/上海", text: $name)
                 Button("保存") {
                     model.change { shelf in
                         if let old {
-                            shelf.groups.removeAll { $0 == old }
-                            for index in shelf.profiles.indices where shelf.profiles[index].group == old {
-                                shelf.profiles[index].group = newName
-                            }
-                        }
-                        shelf.groups.append(newName)
+                            shelf.moveGroup(old, to: newName)
+                        } else { shelf.groups.append(newName) }
                     }
                     old = nil
                     name = ""
-                }.disabled(newName.isEmpty || model.shelf.groups.contains(newName))
+                }.disabled(!valid)
                 if old != nil { Button("取消重命名") { old = nil; name = "" } }
             }
             Section("已保存的分组") {
-                ForEach(model.shelf.groups, id: \.self) { group in
+                ForEach(index.paths, id: \.self) { group in
+                    if model.shelf.hasDesktopDefaults(group) {
+                        Label(group, systemImage: "lock").foregroundStyle(.secondary)
+                    } else {
                     Button(group) { name = group; old = group }.swipeActions {
+                        if model.shelf.groups.contains(group) {
                         Button("移除", role: .destructive) {
                             model.change { shelf in
                                 shelf.groups.removeAll { $0 == group }
@@ -279,9 +298,12 @@ struct GroupManager: View {
                             }
                             if old == group { old = nil; name = "" }
                         }
+                        }
+                    }
                     }
                 }
             }
+            Text("用 / 建立子分组，重命名会同步移动子分组。移除分组时只将直属主机移到根目录。带锁的分组包含桌面版继承设置，请在桌面版修改。").font(.footnote).foregroundStyle(.secondary)
         }.navigationTitle("管理分组").navigationBarTitleDisplayMode(.inline)
     }
 }

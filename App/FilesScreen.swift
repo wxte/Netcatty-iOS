@@ -9,11 +9,29 @@ struct FilesScreen: View {
     @State private var left = BrowserPane()
     @State private var right = BrowserPane()
     @State private var initialized = false
-    @State private var previous: UUID?
-    @State private var previousConnection: ObjectIdentifier?
+    @State private var followedGeneration: UUID?
 
     private var sources: [Session] { model.sessions.filter { $0.state == .online && $0.connection != nil } }
+    private var source: Session? { sources.first { $0.id == model.selection } }
     private var busy: Bool { left.job != nil || right.job != nil }
+
+    // Keep a manually chosen folder until the active shell changes. A transfer
+    // must finish before its pane can follow the latest selection.
+    private func followSelection() {
+        guard model.tab == .files else { return }
+        let selected = source
+        if !initialized {
+            initialized = true
+            right.select(nil)
+            left.select(selected)
+        } else {
+            guard !busy, selected?.generation != followedGeneration || selected?.requestedFiles == true else { return }
+            if let selected, left.directory.link !== selected.connection { left.select(selected) }
+        }
+        selected?.requestedFiles = false
+        followedGeneration = selected?.generation
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             PageHeader("文件") {
@@ -25,7 +43,7 @@ struct FilesScreen: View {
                     Button { rows.toggle() } label: { Image(systemName: "arrow.triangle.2.circlepath") }
                         .accessibilityLabel("切换分栏方向")
                 }
-                Button { model.tab = .hosts } label: { Image(systemName: "server.rack").frame(width: 34, height: 44) }
+                Button { model.switcherPresented = true } label: { Image(systemName: "server.rack").frame(width: 36, height: 44) }
                     .accessibilityLabel("连接服务器")
             }
             let layout = rows ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
@@ -37,27 +55,13 @@ struct FilesScreen: View {
                 }
             }
         }
-        .onChange(of: model.tab, initial: true) {
-            guard model.tab == .files else { return }
-            if !initialized {
-                initialized = true
-                right.select(nil)
-                left.select(sources.first { $0.id == model.selection })
-            } else if !busy, let source = sources.first(where: { $0.id == model.selection }),
-                      previous != model.selection || previousConnection != source.connection.map(ObjectIdentifier.init) {
-                left.select(source)
-            }
-            previous = model.selection
-            previousConnection = model.active?.connection.map(ObjectIdentifier.init)
-        }
+        .onChange(of: model.tab, initial: true) { followSelection() }
+        .onChange(of: source?.generation) { followSelection() }
+        .onChange(of: busy) { _, running in if !running { followSelection() } }
         .onChange(of: sources.compactMap { $0.connection.map(ObjectIdentifier.init) }) {
-            if model.tab == .files, !busy, let session = sources.first(where: { $0.id == model.selection }),
-               previousConnection != session.connection.map(ObjectIdentifier.init) {
-                left.select(session)
-                previousConnection = session.connection.map(ObjectIdentifier.init)
-            }
             for pane in [left, right] {
-                if let link = pane.directory.link, !sources.contains(where: { $0.connection === link }) {
+                if let link = pane.directory.link, (pane.ready || pane.job != nil),
+                   !sources.contains(where: { $0.connection === link }) {
                     pane.disconnected()
                 }
             }
@@ -373,7 +377,10 @@ private struct Browser: View {
                         Button(session.host.name + " · " + session.host.endpoint) { pane.select(session) }
                     }
                 } label: {
-                    HStack(spacing: 3) { Text(dir.title).lineLimit(1); Image(systemName: "chevron.down").font(.caption2) }
+                    HStack(spacing: 3) {
+                        Text(verbatim: dir.title).lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }.frame(minHeight: 36)
                 }.font(.subheadline.weight(.medium))
                 Spacer(minLength: 0)
                 Button { pane.browse(dir.path) } label: { Image(systemName: "arrow.clockwise").frame(width: 30, height: 36) }

@@ -51,6 +51,7 @@ private struct ChatBody: View {
     let configure: () -> Void
     @FocusState private var typing: Bool
     @State private var sampling = false
+    @State private var composing = false
     private var working: Bool { model.pending === chat }
 
     private func sample(_ panel: SystemPanel, session: Session) {
@@ -97,8 +98,8 @@ private struct ChatBody: View {
                         if chat.history.isEmpty {
                             VStack(alignment: .leading, spacing: 14) {
                                 Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(Color.clay)
-                                Text("有什么想问的？").font(.title2.bold())
-                                Text("可以问我命令的用法，或附上终端输出一起排查问题。连接 SSH 后可在下方选择执行权限。开启工具后，模型会收到脱敏的查询结果。")
+                                Text(model.chatSession == nil ? "有什么想问的？" : "想检查什么？").font(.title2.bold())
+                                Text("在 SSH 会话中开启自动模式，发送“检查下服务器”即可巡检。也可以用自动任务，选择多台主机一起检查。")
                                     .font(.subheadline).foregroundStyle(.secondary)
                                 if model.ai.model.isEmpty {
                                     Button("配置 Catty", action: configure).buttonStyle(.borderedProminent)
@@ -124,7 +125,7 @@ private struct ChatBody: View {
                         if working {
                             CattySteps(steps: chat.steps)
                             if !chat.partial.isEmpty { Text(verbatim: chat.partial).lineSpacing(4) }
-                            ProgressView(chat.steps.last?.state == .confirming ? "等你确认" : "正在回答…").font(.footnote)
+                            ProgressView(chat.steps.last?.state == .confirming ? "等你确认" : (chat.steps.isEmpty ? "正在分析…" : "正在处理第 \(chat.steps.count) 步…")).font(.footnote)
                         }
                         if let issue = chat.problem { Text(issue).font(.footnote).foregroundStyle(.red) }
                         Color.clear.frame(height: 1).id("end")
@@ -150,7 +151,20 @@ private struct ChatBody: View {
             if let pending = model.pending, pending !== chat {
                 Text("另一个会话正在回答，请稍后再发送。").font(.caption).foregroundStyle(.secondary)
             }
-            if let session = model.chatSession { CattyAccess(chat: chat, session: session) }
+            if !working {
+                HStack {
+                    Button("自动任务", systemImage: "checklist") { composing = true }
+                        .accessibilityIdentifier("catty.tasks")
+                        .disabled(model.pending != nil || chat.excerpt != nil)
+                    Spacer(minLength: 6)
+                    if let session = model.chatSession, session.connection != nil {
+                        CattyAccess(chat: chat, session: session)
+                    }
+                }
+                .font(.footnote.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 6)
+            } else if let session = model.chatSession, chat.steps.last?.state == .confirming {
+                CattyAccess(chat: chat, session: session).padding(.horizontal, 16)
+            }
             if !model.ai.model.isEmpty {
                 Menu {
                     ForEach(model.ai.models ?? [model.ai.model], id: \.self) { name in
@@ -187,6 +201,7 @@ private struct ChatBody: View {
             .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
             .padding(.horizontal, 12).padding(.vertical, 9)
         }
+        .sheet(isPresented: $composing) { TaskComposer(chat: chat) }
     }
 }
 

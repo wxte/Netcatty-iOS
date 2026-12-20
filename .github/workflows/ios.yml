@@ -102,7 +102,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum Netcatty-iOS-unsigned.ipa > SHA256SUMS
-          gh release create "v0.3.0-alpha.${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --prerelease --title "Netcatty 0.3.0 · iOS 预览版 ${GITHUB_RUN_NUMBER}" \
-            --notes "iOS 17+ 原生 Swift 预览版。新增 Catty 多轮工具调用、操作确认与待确认提醒，WebDAV、私密 Gist、S3 加密双向同步，桌面 v2 历史保护、共享代理、多级跳板、ECDSA PEM 登录与监控详情。同步默认关闭。自动执行限内置工具，变更需确认。升级前建议导出加密备份。请给主应用和 NetcattyWidgets 扩展同时签名，保留签名团队与 Bundle ID。详见 README 的迁移对照及真机验证范围。" \
+          gh release create "v0.4.0-alpha.${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title "Netcatty 0.4.0 · iOS 预览版 ${GITHUB_RUN_NUMBER}" \
+            --notes "iOS 17+ 原生 Swift 预览版。修复 Catty 自动模式遇到纯文本接口时不执行巡检，新增多主机自动任务、分步灵动岛提醒和笔记。适配桌面版分组、共享身份、脚本包、云端 Gist 查找及快速连接。修复分屏焦点、片段回车顺序和 SFTP 切换。自动化限内置检查，变更需确认。升级前建议先导出加密备份。请保留签名团队和 Bundle ID，同时签名主应用及 NetcattyWidgets 扩展。" \
             Netcatty-iOS-unsigned.ipa SHA256SUMS

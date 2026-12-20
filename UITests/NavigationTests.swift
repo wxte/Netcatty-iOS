@@ -10,6 +10,46 @@ final class NavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testDesktopNavigationAndTaskComposer() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-NetcattyLayoutFixture", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let menu = app.buttons["vault.menu"].firstMatch
+        guard menu.waitForExistence(timeout: 30) else { XCTFail("Vault navigation missing"); return }
+        capture("groups")
+        menu.tap()
+        let notes = app.descendants(matching: .any).matching(identifier: "vault.notes").firstMatch
+        XCTAssertTrue(notes.waitForExistence(timeout: 10))
+        capture("workspace")
+        notes.tap()
+        XCTAssertTrue(app.buttons["notes.add"].firstMatch.waitForExistence(timeout: 8))
+        capture("notes")
+        app.terminate()
+        app.launch()
+        let quick = app.buttons["quick.open"].firstMatch
+        XCTAssertTrue(quick.waitForExistence(timeout: 12))
+        quick.tap()
+        let address = app.textFields["quick.address"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 8))
+        address.tap()
+        address.typeText("ssh -p 2222 demo@node.example.invalid")
+        XCTAssertTrue(app.buttons["临时连接"].firstMatch.waitForExistence(timeout: 6))
+        capture("quick")
+        app.terminate()
+        app.launch()
+        let chat = app.buttons["open.chat"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 12))
+        chat.tap()
+        let tasks = app.buttons["catty.tasks"].firstMatch
+        XCTAssertTrue(tasks.waitForExistence(timeout: 8))
+        capture("chat")
+        tasks.tap()
+        XCTAssertTrue(app.staticTexts["综合巡检"].firstMatch.waitForExistence(timeout: 8) ||
+                      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "综合巡检")).firstMatch.exists)
+        capture("tasks")
+    }
+
+    @MainActor
     func testSwitchingTabsDoesNotMoveNavigationOrTitles() {
         let app = XCUIApplication()
         app.launch()

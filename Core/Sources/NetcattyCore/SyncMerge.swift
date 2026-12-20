@@ -25,16 +25,9 @@ func sameJSON(_ a: Any?, _ b: Any?) -> Bool {
 // Desktop IDs are opaque strings. Keep the local UUID for existing sessions, keys and jumps.
 private extension Shelf {
     func materialize(_ raw: SyncRow) throws -> Shelf {
-        var projection = raw
-        if let hosts = raw["hosts"] as? [SyncRow] {
-            projection["hosts"] = hosts.filter {
-                let proto = ($0["protocol"] as? String ?? "").lowercased()
-                return proto.isEmpty || proto == "ssh" || proto == "telnet"
-            }
-        }
-        let data = try JSONSerialization.data(withJSONObject: projection)
+        for name in SyncTable.names { _ = try SyncTable(raw, name) }
+        let data = try JSONSerialization.data(withJSONObject: raw)
         let result = try Shelf().importing(data, password: "", syncing: true)
-        guard result.skipped == 0 else { throw SyncFailure.unsafe }
         var shelf = result.shelf
         var hostMap = [UUID: UUID](), keyMap = [UUID: UUID]()
         let hostsByID = Dictionary(profiles.map { ($0.sourceID ?? $0.id.uuidString, $0.id) }, uniquingKeysWith: { a, _ in a })
@@ -70,17 +63,20 @@ private extension Shelf {
 }
 
 struct SyncTable {
+    static let names = ["proxyProfiles", "keys", "identities", "groupConfigs", "hosts", "snippets", "customGroups", "snippetPackages", "notes", "noteGroups"]
+    static func isString(_ name: String) -> Bool { name == "customGroups" || name == "snippetPackages" || name == "noteGroups" }
     var rows: [String: SyncRow] = [:]
     var order: [String] = []
     init(_ root: SyncRow, _ name: String) throws {
         guard let value = root[name] else { return }
         let records: [SyncRow]
-        if name == "customGroups", let strings = value as? [String] {
+        if Self.isString(name), let strings = value as? [String] {
             records = strings.map { ["id": $0] }
-        } else if name != "customGroups", let items = value as? [SyncRow] { records = items }
+        } else if !Self.isString(name), let items = value as? [SyncRow] { records = items }
         else { throw SyncFailure.invalid }
         for row in records {
-            guard let id = row["id"] as? String, !id.isEmpty, rows[id] == nil else { throw SyncFailure.identity }
+            let key = name == "groupConfigs" ? "path" : "id"
+            guard let id = row[key] as? String, !id.isEmpty, rows[id] == nil else { throw SyncFailure.identity }
             rows[id] = row
             order.append(id)
         }
@@ -126,10 +122,25 @@ public struct SyncPlan: Sendable {
         let incoming = try CloudDocument(remote, password)
         let previous = baseline == remote ? incoming : try CloudDocument(baseline, password)
         guard incoming.schema >= previous.schema, incoming.version >= previous.version else { throw SyncFailure.reverted }
-        let base = try local.materialize(previous.raw).snapshot()
+        let previousShelf = try local.materialize(previous.raw)
+        let base = previousShelf.snapshot()
         let other = try local.materialize(incoming.raw).snapshot()
         let now = Int(Date().timeIntervalSince1970 * 1000)
-        let ours = local.snapshot()
+        // Before desktop metadata was stored, unsupported records lived only in the checkpoint.
+        // Do not mistake their absence on an upgraded device for a local deletion.
+        let migrating = baseline != nil && local.desktop == nil
+        let ours: SyncRow
+        if migrating, let desktop = previousShelf.desktop {
+            var edited = local
+            var localIDs = Set(edited.notes.map(\.id))
+            edited.notes += previousShelf.notes.filter { localIDs.insert($0.id).inserted }
+            var localGroups = Set(edited.noteGroups)
+            edited.noteGroups += previousShelf.noteGroups.filter { localGroups.insert($0).inserted }
+            ours = try desktop.upgrading(edited.nativeSnapshot(), checkpoint: previous.raw,
+                                         current: previousShelf.nativeSnapshot())
+        } else {
+            ours = local.snapshot()
+        }
         var out = incoming.raw
         var info = out["syncMeta"] as? SyncRow ?? [:]
         let oldInfo = previous.raw["syncMeta"] as? SyncRow
@@ -142,12 +153,12 @@ public struct SyncPlan: Sendable {
             }
         }
         var dirty = remote == nil
-        for name in ["proxyProfiles", "keys", "hosts", "snippets", "customGroups"] {
+        for name in SyncTable.names {
             let b = try SyncTable(base, name), l = try SyncTable(ours, name), r = try SyncTable(other, name)
             let prior = try SyncTable(previous.raw, name)
             var output = try SyncTable(incoming.raw, name)
             let originalOrder = output.order
-            let title = ["proxyProfiles":"代理", "hosts":"主机", "keys":"密钥", "snippets":"片段", "customGroups":"分组"][name] ?? name
+            let title = ["proxyProfiles":"代理", "hosts":"主机", "keys":"密钥", "snippets":"片段", "customGroups":"分组", "notes":"笔记", "noteGroups":"笔记分组"][name] ?? name
             for id in Set(b.order + l.order + r.order) {
                 let before = b.rows[id], here = l.rows[id], there = r.rows[id]
                 if there == nil, output.rows[id] != nil, here != nil || before != nil {
@@ -169,10 +180,15 @@ public struct SyncPlan: Sendable {
                     let fields = Set(here.keys).union(before.keys)
                     let localDiff = fields.filter { !sameJSON(here[$0], before[$0]) }
                     let remoteDiff = Set(there.keys).union(before.keys).filter { !sameJSON(there[$0], before[$0]) }
-                    let linked: Set<String> = ["authMethod","identityFileId","password","hostname","port","protocol","username","proxyConfig","proxyProfileId","hostChain","startupCommand","environmentVariables","privateKey","passphrase"]
+                    var linked: Set<String> = ["authMethod","identityFileId","identityId","keyId","savePassword","password","hostname","port","protocol","username","proxyConfig","proxyProfileId","directProxy","config","hostChain","startupCommand","environmentVariables","privateKey","passphrase","kind","command","language"]
+                    if name == "hosts" { linked.insert("group") }
                     let both = !linked.isDisjoint(with: localDiff) && !linked.isDisjoint(with: remoteDiff)
                     for key in localDiff.union(both ? linked.intersection(remoteDiff) : []) {
                         if sameJSON(here[key], there[key]) { continue }
+                        if name == "notes", key == "updatedAt", let a = here[key] as? NSNumber, let b = there[key] as? NSNumber {
+                            updated[key] = max(a.int64Value, b.int64Value)
+                            continue
+                        }
                         if (both && linked.contains(key)) || remoteDiff.contains(key) {
                             if resolve == .ask { throw SyncFailure.conflict(title) }
                             if resolve == .remote { continue }
@@ -208,7 +224,7 @@ public struct SyncPlan: Sendable {
                 .filter { output.rows[$0] != nil && seen.insert($0).inserted }
             for id in order { deletions[name]?[id] = nil }
             if order != originalOrder { dirty = true }
-            if name == "customGroups" { out[name] = order }
+            if SyncTable.isString(name) { out[name] = order }
             else { out[name] = order.compactMap { output.rows[$0] } }
         }
         let records = deletions.keys.sorted().flatMap { name in
@@ -236,6 +252,6 @@ public struct SyncPlan: Sendable {
         } else { upload = nil }
         guard let checkpoint = upload ?? remote else { throw SyncFailure.invalid }
         return SyncPlan(shelf: merged, upload: upload, checkpoint: checkpoint,
-                        changed: !sameJSON(ours, merged.snapshot()), version: incoming.version + (dirty ? 1 : 0))
+                        changed: migrating || !sameJSON(ours, merged.snapshot()), version: incoming.version + (dirty ? 1 : 0))
     }
 }

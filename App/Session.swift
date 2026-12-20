@@ -14,9 +14,15 @@ import NetcattyCore
     var forwards: [LocalForward] = []
     var readings: [ServerReading] = []
     var modifiers: Set<TerminalModifier> = []
+    var pendingPaste: ClipboardPaste?
+    var transferKeyboard = false
+    @ObservationIgnored var requestedFiles = false
     private(set) var pendingStartup: String?
     private let bridge = TerminalBridge()
-    private(set) var state = State.connecting
+    @ObservationIgnored var onState: ((String) -> Void)?
+    private(set) var state = State.connecting {
+        didSet { if state != oldValue { onState?(state.rawValue) } }
+    }
     private(set) var connection: Connection?
     @ObservationIgnored private var telnet: TelnetConnection?
     var promptKey: String?
@@ -30,12 +36,18 @@ import NetcattyCore
         self.host = host
         terminal = SessionTerminal(frame: .zero, font: .monospacedSystemFont(ofSize: fontSize, weight: .regular))
         terminal.session = self
+        terminal.installPaneSelection()
         terminal.inputAccessoryView = nil
         terminal.changeScrollback(10_000)
-        terminal.selectionHandleColor = .systemOrange
+        let accent = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.24, green: 0.83, blue: 0.64, alpha: 1)
+                : UIColor(red: 0.02, green: 0.49, blue: 0.37, alpha: 1)
+        }
+        terminal.selectionHandleColor = accent
         terminal.selectedTextForegroundColor = .black
-        terminal.selectedTextBackgroundColor = UIColor(red: 1, green: 0.8, blue: 0.66, alpha: 1)
-        terminal.caretColor = UIColor(red: 0.76, green: 0.36, blue: 0.22, alpha: 1)
+        terminal.selectedTextBackgroundColor = UIColor(red: 0.67, green: 0.94, blue: 0.81, alpha: 1)
+        terminal.caretColor = accent
         terminal.terminalDelegate = bridge
         bridge.emit = { [weak self] input in
             guard let self, self.state == .online else { return }
@@ -43,10 +55,35 @@ import NetcattyCore
         }
     }
 
-    var excerpt: String {
-        if let selection = terminal.getSelection(), !selection.isEmpty { return String(selection.suffix(8000)) }
+    var screenText: String {
+        if let selection = terminal.getSelection(), !selection.isEmpty { return selection }
         let rows = terminal.terminalStateSnapshot().visibleRows.map(\.text)
-        return String(rows.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines).suffix(8000))
+        return rows.joined(separator: "\n").trimmingCharacters(in: .newlines)
+    }
+
+    var excerpt: String { String(screenText.suffix(8000)) }
+
+    struct ClipboardPaste: Identifiable {
+        let id = UUID()
+        let text: String
+        let generation: UUID
+    }
+
+    func pasteConfirmed(_ text: String, enter: Bool = false) {
+        guard state == .online, !text.isEmpty else { return }
+        modifiers.removeAll()
+        let value = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let needsReturn = enter && (!value.hasSuffix("\n") && !value.hasSuffix("\r")
+            || terminal.terminalStateSnapshot().bracketedPasteMode)
+        terminal.pasteText(value)
+        guard needsReturn else { return }
+        // SwiftTerm 1.99.6 queues paste delivery on main, but send(txt:) is synchronous.
+        // Enqueue Return behind the paste, and never forward it to a reconnected shell.
+        let token = generation
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.generation == token, self.state == .online else { return }
+            self.terminal.send(txt: "\r")
+        }
     }
 
     func start(_ credential: Credential, accept key: String? = nil, via jump: [Profile] = []) {
@@ -152,6 +189,9 @@ import NetcattyCore
         TerminalPicture.shared.stop(ifShowing: self)
         oneTimeSecret = nil
         pendingStartup = nil
+        pendingPaste = nil
+        transferKeyboard = false
+        requestedFiles = false
         modifiers.removeAll()
         _ = terminal.resignFirstResponder()
         generation = UUID()

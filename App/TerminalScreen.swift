@@ -4,6 +4,17 @@ import NetcattyCore
 
 private struct ScreenCopy: Identifiable { let id = UUID(); let text: String }
 
+extension Workspace {
+    func selectPane(_ session: Session) {
+        guard tab == .terminal, !chatPresented, !switcherPresented, selection != session.id,
+              sessions.contains(where: { $0 === session }) else { return }
+        // Hand the keyboard to the selected pane only if the user had it open.
+        session.transferKeyboard = active?.terminal.isFirstResponder == true && session.state == .online
+        active?.modifiers.removeAll()
+        selection = session.id
+    }
+}
+
 struct TerminalScreen: View {
     @Environment(Workspace.self) private var model
     @State private var closing: Session?
@@ -11,6 +22,7 @@ struct TerminalScreen: View {
     @State private var forwarding: Session?
     @State private var monitor: Session?
     @State private var snippets = false
+    @State private var connectAfterSnippets = false
     @State private var preferences = false
     @State private var snapshot: ScreenCopy?
     @State private var split: [UUID] = []
@@ -33,12 +45,14 @@ struct TerminalScreen: View {
                         VStack(spacing: 0) {
                             if displayed.count == 2 {
                                 Button {
-                                    model.selection = session.id
+                                    model.selectPane(session)
                                 } label: {
-                                    Text(session.host.name).font(.caption.bold())
-                                        .frame(maxWidth: .infinity, minHeight: 27)
+                                    Text(verbatim: session.host.name).font(.caption.bold()).lineLimit(1)
+                                        .truncationMode(.middle).padding(.horizontal, 5)
+                                        .frame(maxWidth: .infinity, minHeight: 32)
                                         .background(active.id == session.id ? Color.clay.opacity(0.18) : Color.secondary.opacity(0.1))
                                 }
+                                .accessibilityAddTraits(active.id == session.id ? .isSelected : [])
                             }
                             TerminalPane(session: session)
                         }
@@ -51,7 +65,13 @@ struct TerminalScreen: View {
                         ChatButton()
                         Spacer()
                         tools(active)
-                        Button("退出全屏", systemImage: "arrow.down.right.and.arrow.up.left") { model.fullScreen = false }
+                        Button { model.fullScreen = false } label: {
+                            ViewThatFits(in: .horizontal) {
+                                Label("退出全屏", systemImage: "arrow.down.right.and.arrow.up.left").fixedSize()
+                                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                            }
+                            .frame(minWidth: 44, minHeight: 44)
+                        }.accessibilityLabel("退出全屏")
                     }.padding(.horizontal)
                 }
             } else {
@@ -60,23 +80,42 @@ struct TerminalScreen: View {
             }
         }
         .background(Color(uiColor: model.active == nil ? .systemGroupedBackground : .systemBackground))
-        .onChange(of: model.selection) {
+        .onChange(of: model.selection) { previous, _ in
+            if let old = model.sessions.first(where: { $0.id == previous }) {
+                old.modifiers.removeAll()
+                old.transferKeyboard = false
+                old.pendingPaste = nil
+            }
             if !split.contains(where: { $0 == model.selection }) { split = [] }
         }
         .onChange(of: model.sessions.map(\.id)) { _, ids in
             if !Set(split).isSubset(of: Set(ids)) { split = [] }
         }
+        .onChange(of: model.chatPresented || model.switcherPresented) { _, opened in
+            if opened { model.active?.modifiers.removeAll() }
+        }
         .onChange(of: model.tab) {
             if model.tab != .terminal {
                 for session in model.sessions {
                     session.modifiers.removeAll()
+                    session.transferKeyboard = false
+                    session.pendingPaste = nil
                     _ = session.terminal.resignFirstResponder()
                 }
             }
         }
         .sheet(item: $forwarding) { ForwardView(session: $0) }
         .sheet(item: $monitor) { MonitorView(session: $0) }
-        .sheet(isPresented: $snippets) { SnippetsView() }
+        .sheet(isPresented: $snippets, onDismiss: {
+            guard connectAfterSnippets else { return }
+            connectAfterSnippets = false
+            if model.tab == .terminal && !model.chatPresented { model.switcherPresented = true }
+        }) {
+            SnippetsView(onConnect: {
+                connectAfterSnippets = true
+                snippets = false
+            })
+        }
         .sheet(isPresented: $preferences) { NavigationStack { TerminalPreferences() } }
         .sheet(item: $snapshot) { session in
             NavigationStack {
@@ -98,7 +137,11 @@ struct TerminalScreen: View {
     private func header(_ active: Session) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                Button { model.tab = .hosts } label: { Image(systemName: "plus").frame(width: 36, height: 44) }
+                Button {
+                    model.releaseKeyboard()
+                    model.switcherPresented = true
+                } label: { Image(systemName: "plus").frame(width: 40, height: 44) }
+                    .accessibilityLabel("新建或切换会话")
                 ScrollViewReader { reader in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -117,17 +160,20 @@ struct TerminalScreen: View {
 
     private func chip(_ session: Session, active: Bool) -> some View {
         HStack(spacing: 5) {
-            Button { model.selection = session.id } label: {
+            Button { model.selectPane(session) } label: {
                 HStack {
                     Circle().fill(session.state == .online ? Color.mint : Color.secondary).frame(width: 8, height: 8)
-                    Text(session.host.name).font(.subheadline.weight(.medium)).lineLimit(1)
-                        .foregroundStyle(Color.primary)
-                }.padding(.vertical, 9)
+                    Text(verbatim: session.host.name).font(.subheadline.weight(.medium)).lineLimit(1)
+                        .truncationMode(.middle).frame(maxWidth: 152).foregroundStyle(Color.primary)
+                }.frame(minHeight: 40)
             }
+            .accessibilityLabel("\(session.host.name)，\(session.state.rawValue)")
+            .accessibilityAddTraits(active ? .isSelected : [])
             Button {
                 closing = session
             } label: {
-                Image(systemName: "xmark").font(.caption.bold()).frame(width: 26, height: 32)
+                Image(systemName: "xmark").font(.caption.bold()).frame(width: 32, height: 40)
+                    .contentShape(Rectangle())
             }.accessibilityLabel("关闭 \(session.host.name)")
         }
         .padding(.leading, 12).padding(.trailing, 4)
@@ -153,16 +199,20 @@ struct TerminalScreen: View {
                         Button("左右 · " + other.host.name) { horizontal = true; split = [s.id, other.id] }
                         Button("上下 · " + other.host.name) { horizontal = false; split = [s.id, other.id] }
                     }
-                    if model.sessions.count < 2 { Button("再连接一台主机") { model.tab = .hosts } }
+                    if model.sessions.count < 2 { Button("再连接一台主机") { model.switcherPresented = true } }
                 }
             }
             if s.connection != nil && s.state == .online {
                 Button("端口转发", systemImage: "arrow.left.arrow.right") { forwarding = s }
                 Button("监控与系统管理", systemImage: "waveform.path.ecg") { monitor = s }
-                Button("文件管理", systemImage: "folder") { model.tab = .files }
+                Button("文件管理", systemImage: "folder") {
+                    guard model.active === s else { return }
+                    s.requestedFiles = true
+                    model.tab = .files
+                }
             }
             Button("命令片段", systemImage: "text.badge.plus") { snippets = true }
-            Button("屏幕文本", systemImage: "doc.text") { snapshot = ScreenCopy(text: s.excerpt) }
+            Button("屏幕文本", systemImage: "doc.text") { snapshot = ScreenCopy(text: s.screenText) }
             if s.state == .online {
                 Button(picture.hostID == s.id ? "停止画中画" : "画中画", systemImage: "pip") {
                     picture.toggle(s, workspace: model)
@@ -170,18 +220,28 @@ struct TerminalScreen: View {
             }
             Button("终端设置", systemImage: "slider.horizontal.3") { preferences = true }
             if s.state == .online { Button("断开连接", role: .destructive) { s.stop() } }
-        } label: { Image(systemName: "ellipsis.circle").frame(width: 36, height: 44) }
+        } label: { Image(systemName: "ellipsis.circle").frame(width: 40, height: 44) }
+            .accessibilityLabel("终端工具")
     }
 }
 
 struct TerminalPane: View {
     @Environment(Workspace.self) private var model
-    let session: Session
+    @Bindable var session: Session
     @AppStorage("fontSize") private var fontSize = 13.0
     @AppStorage("terminal.focus") private var focus = true
     @AppStorage("terminal.look") private var look = TerminalPalette.system.rawValue
     private var term: SessionTerminal { session.terminal }
     @State private var secret = ""
+    @FocusState private var enteringSecret: Bool
+
+    private func actions<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) { content() }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 8) { content() }
+        }
+    }
+
     private var unlock: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -189,18 +249,23 @@ struct TerminalPane: View {
                 Text(session.host.endpoint).font(.caption.monospaced())
                 if let detail = session.problem { Text(detail).font(.footnote).foregroundStyle(.secondary) }
                 SecureField(session.host.login == .password ? "SSH 密码" : "私钥口令", text: $secret)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.roundedBorder).focused($enteringSecret)
+                    .onChange(of: enteringSecret) { _, typing in
+                        if typing { model.selectPane(session) }
+                    }
+                    .onChange(of: model.selection) {
+                        if model.active !== session { enteringSecret = false }
+                    }
                 Text("仅用于本次连接。需要保存时，请编辑主机或密钥。").font(.footnote).foregroundStyle(.secondary)
-                HStack {
+                actions {
                     Button("取消", role: .cancel) { secret = ""; session.stop() }
-                    Spacer()
                     Button("继续连接") {
                         session.oneTimeSecret = secret
                         secret = ""
                         model.retry(session)
                     }.buttonStyle(.borderedProminent).disabled(secret.isEmpty)
                 }
-            }.padding(20)
+            }.padding(14)
         }.onDisappear { secret = "" }
     }
 
@@ -216,11 +281,11 @@ struct TerminalPane: View {
                             .foregroundStyle(.secondary)
                         Text(SSHFailure.fingerprint(key)).font(.callout.monospaced()).textSelection(.enabled)
                             .padding().background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
-                        HStack {
+                        actions {
                             Button("取消", role: .cancel) { session.stop() }.buttonStyle(.bordered)
                             Button("信任并连接") { model.retry(session, trust: key) }.buttonStyle(.borderedProminent)
                         }
-                    }.padding(24)
+                    }.padding(14)
                 }
             } else {
                 if session.state != .online {
@@ -241,27 +306,69 @@ struct TerminalPane: View {
                     .padding(.horizontal, 5).padding(.top, 5)
                     .background(Color(uiColor: (TerminalPalette(rawValue: look) ?? .system).colors.0))
                 if let command = session.pendingStartup, let link = session.connection {
-                    VStack(alignment: .leading) {
-                        Text("启动命令").font(.caption.bold())
-                        ScrollView { Text(verbatim: command).font(.footnote.monospaced()) }.frame(maxHeight: 68)
-                        HStack {
-                            Button("跳过") { session.resolveStartup(false, for: link) }
-                            Spacer()
-                            Button("确认执行") { session.resolveStartup(true, for: link) }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("启动命令").font(.caption.bold())
+                            Text(verbatim: command).font(.footnote.monospaced()).fixedSize(horizontal: false, vertical: true)
+                            actions {
+                                Button("跳过") { session.resolveStartup(false, for: link) }
+                                Button("确认执行") { session.resolveStartup(true, for: link) }
+                            }
                         }
-                    }.padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    }.frame(maxHeight: 144).scrollBounceBehavior(.basedOnSize)
                 }
             }
         }
-        .onChange(of: session.state) {
-            guard session.state == .online, focus, session.pendingStartup == nil else { return }
-            DispatchQueue.main.async {
-                if model.tab == .terminal, model.selection == session.id, !model.chatPresented,
-                   session.state == .online, term.window != nil, UIApplication.shared.applicationState == .active,
-                   term.window?.rootViewController?.presentedViewController == nil {
-                    _ = term.becomeFirstResponder()
+        .onChange(of: session.state == .online && session.pendingStartup == nil) { _, ready in
+            if ready && focus { requestKeyboard() }
+        }
+        .onChange(of: session.transferKeyboard, initial: true) { _, transfer in
+            guard transfer else { return }
+            session.transferKeyboard = false
+            requestKeyboard()
+        }
+        .sheet(item: $session.pendingPaste) { paste in pasteConfirmation(paste) }
+    }
+
+    private func pasteConfirmation(_ paste: Session.ClipboardPaste) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(verbatim: session.host.name + " · " + session.host.endpoint).font(.headline)
+                    Text("粘贴换行符可能直接执行命令。请先核对目标会话和全部内容。")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Text(verbatim: paste.text).font(.callout.monospaced())
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding()
+            }
+            .navigationTitle("粘贴多行文本？").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { session.pendingPaste = nil }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("粘贴") {
+                        guard session.pendingPaste?.id == paste.id else { return }
+                        session.pendingPaste = nil
+                        guard session.generation == paste.generation, model.active === session, model.tab == .terminal,
+                              !model.chatPresented, !model.switcherPresented else { return }
+                        session.pasteConfirmed(paste.text)
+                    }
                 }
             }
+        }
+    }
+
+    private func requestKeyboard() {
+        let token = session.generation
+        DispatchQueue.main.async {
+            guard model.tab == .terminal, model.active === session, !model.chatPresented, !model.switcherPresented,
+                  session.generation == token, session.state == .online, session.pendingStartup == nil,
+                  session.pendingPaste == nil, !term.isFirstResponder, let window = term.window,
+                  UIApplication.shared.applicationState == .active,
+                  window.rootViewController?.presentedViewController == nil else { return }
+            _ = term.becomeFirstResponder()
         }
     }
 }

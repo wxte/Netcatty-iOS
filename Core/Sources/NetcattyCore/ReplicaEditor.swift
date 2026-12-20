@@ -81,8 +81,8 @@ struct ReplicaEditor {
     }
 
     mutating func apply(from source: SyncRow, to destination: SyncRow) throws -> SyncRow {
-        for name in ["hosts", "keys", "proxyProfiles", "snippets", "customGroups"] {
-            let strings = name == "customGroups"
+        for name in SyncTable.names {
+            let strings = SyncTable.isString(name)
             let domain = strings ? "stringCollections" : "collections"
             let key = strings ? "entries" : "entities"
             let prefix = strings ? "string-entry" : "entity"

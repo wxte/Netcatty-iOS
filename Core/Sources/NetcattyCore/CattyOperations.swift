@@ -99,9 +99,9 @@ public struct CattyStep: Identifiable, Codable, Sendable {
     public var state: State
     public var preview: String?
     public var changesServer: Bool
-    public init(_ op: CattyOperation, confirming: Bool) {
+    public init(_ op: CattyOperation, confirming: Bool, label: String? = nil) {
         id = UUID()
-        title = op.title
+        title = label ?? op.title
         state = confirming ? .confirming : .running
         changesServer = op.isChange
     }

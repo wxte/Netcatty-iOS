@@ -8,9 +8,9 @@ struct CattySteps: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Image(systemName: step.changesServer ? "hand.raised" : "doc.text.magnifyingglass")
-                    Text(step.title).fontWeight(.medium)
+                    Text(step.title).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Text(step.state.rawValue).foregroundStyle(.secondary)
+                    Text(step.state.rawValue).foregroundStyle(.secondary).fixedSize()
                 }
                 if let preview = step.preview {
                     DisclosureGroup("查看脱敏输出") {
@@ -47,8 +47,7 @@ struct CattyAccess: View {
                 }
             } else if session.state == .online && session.connection != nil {
                 HStack {
-                    Text("执行权限").foregroundStyle(.secondary)
-                    Spacer()
+
                     Menu {
                         ForEach(CattyMode.allCases, id: \.rawValue) { mode in
                             Button(mode.rawValue) {
@@ -56,11 +55,11 @@ struct CattyAccess: View {
                                 else { request = mode }
                             }
                         }
-                    } label: { Label(chat.mode.rawValue, systemImage: "chevron.up.chevron.down") }
+                    } label: { Label(chat.mode.rawValue, systemImage: "chevron.up.chevron.down").lineLimit(1) }
                     .disabled(model.pending != nil)
                 }.font(.footnote)
             }
-        }.padding(.horizontal, 16)
+        }
         .alert("为当前会话开启工具？", isPresented: showing($request), presenting: request) { mode in
             Button("开启" + mode.rawValue) {
                 guard model.chat === chat, session === model.chatSession, session.state == .online,

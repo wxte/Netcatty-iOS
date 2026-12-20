@@ -19,6 +19,10 @@ final class Workspace {
     enum Tab: String, Hashable { case hosts, terminal, files, snippets, catty, settings }
     private var page = Tab.hosts
     var fullScreen = false
+    var connectAfterChat = false
+    var switcherPresented = false
+    var quickInput = ""
+    private var quickSessions = Set<UUID>()
     var chatPresented = false
     var chatTarget: UUID?
     var tab: Tab {
@@ -50,6 +54,16 @@ final class Workspace {
     private(set) var revision = 0
     var profiles: [Profile] { shelf.profiles }
     var sessions: [Session] = []
+    var events: [ConnectionEvent] = []
+    private func track(_ session: Session) {
+        let name = session.host.name
+        session.onState = { [weak self] status in
+            guard let self else { return }
+            self.events.insert(ConnectionEvent(name: name, status: status), at: 0)
+            if self.events.count > 100 { self.events.removeLast() }
+        }
+        session.onState?(session.state.rawValue)
+    }
     var selection: UUID? {
         willSet {
             if newValue != selection, let current = active, current.terminal.isFirstResponder {
@@ -76,6 +90,11 @@ final class Workspace {
     @ObservationIgnored private var pendingExcerpt: String?
     @ObservationIgnored private var deferredAlert = false
 
+    init() {
+        reminders.onOpen = { [weak self] url in self?.handle(url) }
+    }
+
+    private var previewMode = false
     func load() {
         guard !loaded else { return }
         do {
@@ -86,6 +105,26 @@ final class Workspace {
                 firstVersion.profiles = try Vault.read("profiles") ?? []
                 shelf = firstVersion
             }
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-NetcattyLayoutFixture") {
+                previewMode = true
+                var preview = Shelf()
+                preview.groups = ["生产环境/亚洲", "生产环境/欧洲", "开发环境", "家用设备"]
+                for (i, label) in ["上海节点", "伦敦节点", "测试 · Alpine", "存储与备份", "本地开发环境", "用于检查超长名称的数据库主机"].enumerated() {
+                    var p = Profile()
+                    p.host.label = label
+                    p.host.user = "demo"
+                    p.host.address = "node-\(i).example.invalid"
+                    p.group = i < 2 ? preview.groups[i] : ""
+                    p.tags = i == 2 ? ["测试", "Alpine"] : []
+                    p.pinned = i == 2
+                    preview.profiles.append(p)
+                }
+                shelf = preview
+                loaded = true
+                return
+            }
+            #endif
             ai = try Vault.read("ai") ?? AISettings()
             if ai.providerID == nil { ai.providerID = UUID() }
             loaded = true
@@ -108,10 +147,10 @@ final class Workspace {
 
     func commit(_ next: Shelf, synchronized: Bool = false) throws {
         guard loaded else { throw SyncFailure.changed }
-        try Vault.save(next, as: "profiles")
+        if !previewMode { try Vault.save(next, as: "profiles") }
         shelf = next
         revision += 1
-        if !synchronized { cloud.localChanged(self) }
+        if !synchronized && !previewMode { cloud.localChanged(self) }
     }
 
     func change(_ edit: (inout Shelf) -> Void) {
@@ -128,9 +167,31 @@ final class Workspace {
         do {
             var next = shelf
             next.profiles.removeAll { $0.id == profile.id }
+            let id = profile.sourceID ?? profile.id.uuidString
+            for index in next.notes.indices where next.notes[index].linkedHostIds.contains(id) {
+                next.notes[index].linkedHostIds.removeAll { $0 == id }
+                next.notes[index].updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
+            }
             try commit(next)
             for session in sessions.filter({ $0.host.id == profile.id }) { close(session) }
         } catch { problem = error.localizedDescription }
+    }
+
+    func quickConnect(_ destination: QuickConnect, user: String, fontSize: Double) {
+        var host = NetcattyCore.Host()
+        host.transport = destination.transport
+        host.address = destination.hostname
+        host.port = destination.port ?? (destination.transport == .ssh ? 22 : 23)
+        host.user = destination.transport == .ssh ? user : ""
+        guard host.isValid else { problem = "请检查连接地址、端口和用户名。"; return }
+        let session = Session(host, fontSize: fontSize)
+        quickSessions.insert(session.id)
+        sessions.append(session)
+        chats[session.id] = Conversation()
+        selection = session.id
+        tab = .terminal
+        session.start(Credential())
+        track(session)
     }
 
     func open(_ profile: Profile, fontSize: Double) {
@@ -146,9 +207,14 @@ final class Workspace {
         selection = session.id
         tab = .terminal
         session.start(resolved.credential, via: jump)
+        track(session)
     }
 
     func retry(_ session: Session, trust: String? = nil) {
+        if quickSessions.contains(session.id) {
+            session.start(Credential(), accept: trust)
+            return
+        }
         guard let profile = profiles.first(where: { $0.host == session.host }) else {
             session.oneTimeSecret = nil
             problem = "主机资料已修改，请从主机列表重新连接。"
@@ -171,6 +237,7 @@ final class Workspace {
             if chatPresented { dismissChat() }
             chatTarget = nil
         }
+        quickSessions.remove(session.id)
         session.dispose()
         sessions.removeAll { $0.id == session.id }
         if selection == session.id {
@@ -181,7 +248,7 @@ final class Workspace {
 
     func foreground() {
         load()
-        if loaded { cloud.foreground(self) }
+        if loaded && !previewMode { cloud.foreground(self) }
         deferredAlert = false
         reminders.clear()
         if pending == nil { phase = .connected; reminders.preview = nil }
@@ -199,7 +266,10 @@ final class Workspace {
     func handle(_ url: URL) {
         guard url.scheme == "netcatty-ios", let section = url.host, ["terminal", "catty"].contains(section) else { return }
         if section == "catty" && url.lastPathComponent == "general" { showChat(for: nil); return }
-        guard let id = UUID(uuidString: url.lastPathComponent), sessions.contains(where: { $0.id == id }) else { return }
+        guard let id = UUID(uuidString: url.lastPathComponent), sessions.contains(where: { $0.id == id }) else {
+            if section == "catty" { problem = "对应会话已结束，已存档的回答可在 Catty 的本机记录中查看。" }
+            return
+        }
         if section == "catty" { showChat(for: id) }
         else {
             dismissChat()
@@ -215,13 +285,15 @@ final class Workspace {
             pending.problem = CattyRunError.disconnected.localizedDescription
             return
         }
-        if phase == .connected {
+        if phase == .connected { selectLiveTarget() }
+        reminders.refresh(connections: online, phase: phase)
+    }
+
+    private func selectLiveTarget() {
             let target = active?.state == .online ? active : sessions.first { $0.state == .online }
             reminders.sessionID = target?.id
             reminders.hostName = target.map { String($0.host.name.prefix(40)) }
             reminders.preview = nil
-        }
-        reminders.refresh(connections: online, phase: phase)
     }
 
     var savedProviders: [AISettings] {
@@ -268,10 +340,11 @@ final class Workspace {
     }
 
     private func runTool(_ op: CattyOperation, chat: Conversation, token: UUID, mode: CattyMode,
-                         session: Session, link: Connection) async throws -> String? {
+                         session: Session, link: Connection, label: String? = nil) async throws -> String? {
         func check() throws {
             try Task.checkCancellation()
-            guard requestID == token, pending === chat, chats[session.id] === chat,
+            guard requestID == token, pending === chat, (label != nil || chats[session.id] === chat),
+                  sessions.contains(where: { $0 === session }),
                   session.state == .online, session.connection === link else {
                 throw CattyRunError.disconnected
             }
@@ -280,7 +353,9 @@ final class Workspace {
         guard mode != .suggest, !op.isChange || mode.permitsChanges else { return nil }
         let index = chat.steps.count
         let required = mode.requiresApproval(op)
-        chat.steps.append(CattyStep(op, confirming: required))
+        chat.steps.append(CattyStep(op, confirming: required, label: label))
+        reminders.showStep(index + 1, operation: op)
+        if !required { refresh() }
         if required {
             phase = .approval
             reminders.refresh(connections: online, phase: phase, alert: UIApplication.shared.applicationState == .background)
@@ -305,12 +380,22 @@ final class Workspace {
         } catch {
             try check()
             chat.steps[index].state = .failed
+            if !op.isChange { return "读取失败，系统工具可能不可用，不能据此判断状态。" }
             throw CattyRunError.operation
         }
     }
 
-    func ask(_ chat: Conversation) {
-        let question = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    func ask(_ chat: Conversation, workflow: CattyWorkflow? = nil, targets: [Session] = [], taskPrompt: String? = nil) {
+        let question = (taskPrompt ?? chat.draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        let sources = targets.compactMap { item -> (Session, Connection)? in
+            guard sessions.contains(where: { $0 === item }), item.state == .online,
+                  let link = item.connection else { return nil }
+            return (item, link)
+        }
+        if let workflow, workflow.targetCount != sources.count || chat.excerpt != nil {
+            chat.problem = "目标会话已变化，或仍附有终端快照。请先核对。"
+            return
+        }
         guard self.chat === chat, !question.isEmpty, pending == nil, !ai.model.isEmpty else { return }
         let token = UUID()
         requestID = token
@@ -319,7 +404,9 @@ final class Workspace {
         let session = chatSession
         let link = session?.connection
         let mode: CattyMode = session?.state == .online && link != nil ? chat.mode : .suggest
-        let identities = session.map { [$0.host.address, $0.host.label] } ?? []
+        let identities = (session.map { [$0.host.address, $0.host.label] } ?? []) +
+            targets.flatMap { [$0.host.address, $0.host.label] }
+        reminders.detail = nil
         chat.steps = []
         deferredAlert = false
         pendingExcerpt = excerpt
@@ -348,7 +435,37 @@ final class Workspace {
                           self.pending === chat, !Task.isCancelled else { return }
                     chat.partial = partial
                 }
-                let answer = try await CattyClient().assist(to: question, history: history,
+                let answer: String
+                if let workflow {
+                    let sample = try await workflow.collect(identities: identities) { [weak self] step in
+                        guard let self else { throw CancellationError() }
+                        let (item, connection) = sources[step.target]
+                        let label = step.label + " · " + item.host.name
+                        let index = chat.steps.count
+                        do {
+                            return try await self.runTool(.inspect(step.panel), chat: chat, token: token, mode: .readOnly,
+                                session: item, link: connection, label: label)
+                        } catch CattyRunError.disconnected {
+                            try Task.checkCancellation()
+                            guard self.requestID == token, self.pending === chat else { throw CancellationError() }
+                            if chat.steps.count == index {
+                                chat.steps.append(CattyStep(.inspect(step.panel), confirming: false, label: label))
+                            }
+                            chat.steps[index].state = .failed
+                            chat.steps[index].preview = "已断开或重新连接，跳过该项。"
+                            return nil
+                        }
+                    }
+                    try Task.checkCancellation()
+                    guard requestID == token, pending === chat else { return }
+                    reminders.detail = "正在汇总 \(chat.steps.count) 项检查"
+                    refresh()
+                    answer = try await CattyClient().reply(to: CattyPrivacy.redact(question, identities: identities),
+                        endpoint: settings.endpoint, model: settings.model, apiKey: settings.key,
+                        sharedExcerpt: sample, reasoningEffort: settings.reasoningEffort,
+                        progress: settings.streaming == false ? nil : progress, inspection: true)
+                } else {
+                    answer = try await CattyClient().assist(to: question, history: history,
                     endpoint: settings.endpoint, model: settings.model, apiKey: settings.key, excerpt: excerpt,
                     effort: settings.reasoningEffort, mode: mode, identities: identities,
                     progress: settings.streaming == false ? nil : progress) { [weak self] operation in
@@ -356,6 +473,7 @@ final class Workspace {
                         return try await self.runTool(operation, chat: chat, token: token, mode: mode,
                                                       session: session, link: link)
                     }
+                }
                 guard !Task.isCancelled, requestID == token, pending === chat else { return }
                 chat.partial = ""
                 chat.history.append(ChatMessage(.assistant, answer, steps: chat.steps.isEmpty ? nil : chat.steps))
@@ -382,7 +500,7 @@ final class Workspace {
             let state = UIApplication.shared.applicationState
             let inBackground = state == .background
             deferredAlert = state == .inactive
-            if state == .active { phase = .connected }
+            if state == .active { phase = .connected; selectLiveTarget() }
             reminders.refresh(connections: online, phase: phase, alert: inBackground) {
                 self.finishBackground(token)
             }

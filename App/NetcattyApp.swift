@@ -2,7 +2,10 @@ import SwiftUI
 import NetcattyCore
 
 extension Color {
-    static let clay = Color(red: 0.77, green: 0.36, blue: 0.21)
+    static let clay = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0.24, green: 0.83, blue: 0.64, alpha: 1)
+            : UIColor(red: 0.02, green: 0.49, blue: 0.37, alpha: 1)
+    })
 }
 
 @main
@@ -97,7 +100,15 @@ private struct RootView: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .onChange(of: workspace.tab) { _, page in opened.insert(page) }
         .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
-        .sheet(isPresented: $workspace.chatPresented) {
+        .sheet(isPresented: $workspace.switcherPresented, onDismiss: {
+            workspace.quickInput = ""
+        }) { QuickSwitcher().presentationDetents([.large]) }
+        .sheet(isPresented: $workspace.chatPresented, onDismiss: {
+            if workspace.connectAfterChat {
+                workspace.connectAfterChat = false
+                workspace.switcherPresented = true
+            }
+        }) {
             ChatScreen().presentationDetents([.large, .fraction(0.68)]).presentationDragIndicator(.visible)
         }
     }
@@ -174,26 +185,34 @@ struct ChooseHost: View {
     @Environment(Workspace.self) private var model
     var body: some View {
         EmptyPage(symbol: "terminal", title: "还没有连接", subtitle: "从保险库打开 SSH 或 Telnet 会话。",
-                  primary: "选择主机", action: { model.tab = .hosts })
+                  primary: "选择主机或快速连接", action: { model.switcherPresented = true })
     }
 }
 
 struct PageHeader<Trailing: View>: View {
     let title: String
     let trailing: Trailing
+    @State private var workspaceMenu = false
     init(_ title: String, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.trailing = trailing()
     }
     var body: some View {
-        HStack(spacing: 12) {
-            Text(title).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
+        HStack(spacing: 8) {
+            if title == "保险库" {
+                Button { workspaceMenu = true } label: {
+                    Image(systemName: "sidebar.left").frame(width: 34, height: 44)
+                }.accessibilityLabel("工作区").accessibilityIdentifier("vault.menu")
+                    .sheet(isPresented: $workspaceMenu) { VaultMenu() }
+            }
+            Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1).accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("page.title." + title)
             Spacer(minLength: 6)
             trailing
         }
         .padding(.horizontal, 16)
-        .frame(height: 48)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .frame(minHeight: 48)
         .background(.bar)
         Divider()
     }
@@ -210,6 +229,7 @@ struct ChatButton: View {
 
 struct SessionPicker: View {
     var sshOnly = false
+    var onConnect: (() -> Void)? = nil
     @Environment(Workspace.self) private var model
     private var selected: UUID? { model.chatPresented ? model.chatTarget : model.selection }
     var body: some View {
@@ -227,12 +247,18 @@ struct SessionPicker: View {
                 }
             }
             Divider()
-            Button("连接主机", systemImage: "plus") { model.dismissChat(); model.tab = .hosts }
+            Button("连接主机", systemImage: "plus") {
+                if let onConnect { onConnect() }
+                else if model.chatPresented {
+                    model.connectAfterChat = true
+                    model.dismissChat()
+                } else { model.switcherPresented = true }
+            }
         } label: {
             HStack(spacing: 5) {
-                Text(model.sessions.first(where: { $0.id == selected })?.host.name ?? (model.chatPresented ? "独立对话" : "选择会话")).lineLimit(1)
+                Text(model.sessions.first(where: { $0.id == selected })?.host.name ?? (model.chatPresented ? "独立对话" : "选择会话")).lineLimit(1).truncationMode(.middle)
                 Image(systemName: "chevron.down").font(.caption2.bold())
-            }
+            }.frame(maxWidth: model.chatPresented ? 96 : 145, alignment: .leading)
         }
     }
 }

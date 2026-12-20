@@ -78,7 +78,7 @@ struct MonitorView: View {
                 Button("仅填入") {
                     guard session.state == .online, let link, link === session.connection,
                           model.active === session else { issue = "目标会话已切换，请重新选择。"; return }
-                    session.terminal.pasteText(command)
+                    session.pasteConfirmed(command)
                     dismiss()
                 }
                 Button("取消", role: .cancel) {}

@@ -102,9 +102,7 @@ struct CattyAnswer: View {
             ForEach(blocks.indices, id: \.self) { i in
                 let block = blocks[i]
                 if i % 2 == 0 {
-                    let formatted = try? AttributedString(markdown: block,
-                        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-                    Text(formatted ?? AttributedString(block)).textSelection(.enabled).lineSpacing(4)
+                    MarkdownBody(source: block)
                         .environment(\.openURL, OpenURLAction { url in
                             ["http", "https"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
                         })
@@ -123,7 +121,7 @@ struct CattyAnswer: View {
                 model.selection = command.session.id
                 model.dismissChat()
                 model.tab = .terminal
-                command.session.terminal.pasteText(command.text)
+                command.session.pasteConfirmed(command.text)
             }
             Button("取消", role: .cancel) {}
         } message: { command in
@@ -149,6 +147,33 @@ struct CattyAnswer: View {
                 }
             }.font(.caption)
             ScrollView(.horizontal) { Text(verbatim: body).font(.callout.monospaced()).textSelection(.enabled) }
-        }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// Preserve soft line breaks in terminal transcripts, with block styling for headings and lists.
+struct MarkdownBody: View {
+    let source: String
+
+    private var formatted: AttributedString {
+        var result = AttributedString()
+        let lines = source.trimmingCharacters(in: .newlines).components(separatedBy: .newlines)
+        for (number, line) in lines.enumerated() {
+            if number != 0 { result += AttributedString("\n") }
+            var value = line
+            let marks = value.prefix(while: { $0 == "#" }).count
+            let heading = (1...6).contains(marks) && value.dropFirst(marks).first == " "
+            if heading { value = String(value.dropFirst(marks + 1)) }
+            if value.hasPrefix("- ") || value.hasPrefix("* ") { value = "•  " + value.dropFirst(2) }
+            var text = (try? AttributedString(markdown: value, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(value)
+            if heading { text.font = marks <= 2 ? Font.title3.bold() : Font.headline }
+            result += text
+        }
+        return result
+    }
+    var body: some View {
+        Text(formatted).textSelection(.enabled).lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
