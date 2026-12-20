@@ -97,5 +97,5 @@ jobs:
           sha256sum Netcatty-iOS-unsigned.ipa > SHA256SUMS
           gh release create "v0.2.0-alpha.${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease --title "Netcatty 0.2.0 · iOS 预览版 ${GITHUB_RUN_NUMBER}" \
-            --notes "原生 Swift 预览版，支持 iOS 17 及以上。统一五页布局，增加 Telnet、SSH 跳板、保险库导入、加密备份、命令片段、系统监控。安装前请同时签名主应用与 NetcattyWidgets 扩展。旧版请从保险库导出 JSON 再导入。尚未完成真机验证。" \
+            --notes "原生 Swift 预览版，支持 iOS 17 及以上。统一五页布局，增加 Telnet、SSH 跳板、HTTP 和 SOCKS5 代理、环境变量、保险库迁移、双栏 SFTP、分屏、画中画、背景图、命令片段、系统监控、Catty 流式回答和灵动岛会话跳转。请查看 README 中的迁移和功能差异说明。安装前请同时签名主应用与 NetcattyWidgets 扩展。旧版请从保险库导出 JSON 再导入。尚未完成真机验证。" \
             Netcatty-iOS-unsigned.ipa SHA256SUMS

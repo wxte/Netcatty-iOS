@@ -17,6 +17,8 @@ struct NetcattyApp: App {
 private struct RootView: View {
     @Environment(\.scenePhase) private var scene
     @AppStorage("island") private var island = true
+    @AppStorage("island.host") private var showName = false
+    @AppStorage("island.preview") private var showPreview = false
     @Bindable var workspace: Workspace
 
     @AppStorage("appearance") private var appearance = "system"
@@ -61,6 +63,7 @@ private struct RootView: View {
             content()
                 .frame(width: size.width, height: size.height, alignment: .top)
                 .clipped()
+                .overlay { if visible { PageBackground(terminal: tab == .terminal) } }
                 .opacity(visible ? 1 : 0)
                 .accessibilityHidden(!visible)
                 .allowsHitTesting(visible)
@@ -113,6 +116,10 @@ private struct RootView: View {
                 if value == .active { workspace.foreground() }
                 if value == .background { workspace.enterBackground() }
             }
+            .onOpenURL { workspace.handle($0) }
+            .onChange(of: workspace.selection) { workspace.refresh() }
+            .onChange(of: showName) { workspace.refresh() }
+            .onChange(of: showPreview) { workspace.refresh() }
             .onChange(of: workspace.online) { workspace.refresh() }
             .onChange(of: island) { workspace.refresh() }
             .overlay { privacyCover }

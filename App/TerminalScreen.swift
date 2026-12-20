@@ -178,10 +178,33 @@ struct TerminalPane: View {
     @AppStorage("terminal.focus") private var focus = true
     @AppStorage("terminal.look") private var look = TerminalPalette.system.rawValue
     private var term: SessionTerminal { session.terminal }
+    @State private var secret = ""
+    private var unlock: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Label(session.host.name, systemImage: "lock.shield").font(.headline)
+                Text(session.host.endpoint).font(.caption.monospaced())
+                if let detail = session.problem { Text(detail).font(.footnote).foregroundStyle(.secondary) }
+                SecureField(session.host.login == .password ? "SSH 密码" : "私钥口令", text: $secret)
+                    .textFieldStyle(.roundedBorder)
+                Text("仅用于本次连接。需要保存时，请编辑主机或密钥。").font(.footnote).foregroundStyle(.secondary)
+                HStack {
+                    Button("取消", role: .cancel) { secret = ""; session.stop() }
+                    Spacer()
+                    Button("继续连接") {
+                        session.oneTimeSecret = secret
+                        secret = ""
+                        model.retry(session)
+                    }.buttonStyle(.borderedProminent).disabled(secret.isEmpty)
+                }
+            }.padding(20)
+        }.onDisappear { secret = "" }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            if session.state == .verifying, let key = session.promptKey {
+            if session.state == .unlocking { unlock }
+            else if session.state == .verifying, let key = session.promptKey {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         Label("首次连接", systemImage: "lock.shield").font(.title3.bold())

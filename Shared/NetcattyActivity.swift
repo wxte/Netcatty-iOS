@@ -5,6 +5,13 @@ struct NetcattyActivity: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var connections: Int
         var phase: Phase
+        var sessionID: UUID?
+        var hostName: String?
+        var preview: String?
+        var destination: URL? {
+            let section = phase == .connected ? "terminal" : "catty"
+            return URL(string: "netcatty-ios://\(section)/" + (sessionID?.uuidString ?? "general"))
+        }
         enum Phase: String, Codable {
             case connected = "已连接"
             case working = "处理中"

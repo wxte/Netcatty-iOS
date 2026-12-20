@@ -5,7 +5,7 @@ import NetcattyCore
 @MainActor
 @Observable final class Session: Identifiable {
     enum State: String {
-        case connecting = "连接中", verifying = "核对指纹", online = "已连接", offline = "已断开"
+        case connecting = "连接中", unlocking = "等待输入", verifying = "核对指纹", online = "已连接", offline = "已断开"
     }
 
     let id = UUID()
@@ -19,6 +19,7 @@ import NetcattyCore
     @ObservationIgnored private var telnet: TelnetConnection?
     var promptKey: String?
     var problem: String?
+    @ObservationIgnored var oneTimeSecret: String?
     @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private(set) var generation = UUID()
     @ObservationIgnored private var stdin: AsyncStream<TerminalInput>.Continuation?
@@ -43,11 +44,23 @@ import NetcattyCore
     }
 
     func start(_ credential: Credential, accept key: String? = nil, via jump: Profile? = nil) {
+        let host = self.host
+        let temporary = oneTimeSecret
         stop()
+        oneTimeSecret = temporary
+        var resolved = credential
+        if let temporary {
+            if host.login == .ed25519 { resolved.passphrase = temporary }
+            else { resolved.secret = temporary }
+        }
+        if host.transport == .ssh && host.login == .password && resolved.secret.isEmpty {
+            state = .unlocking
+            problem = nil
+            return
+        }
         let token = generation
         problem = nil
         state = .connecting
-        let host = self.host
         job = Task { [weak self] in
             do {
                 guard let self, token == self.generation else { return }
@@ -55,6 +68,7 @@ import NetcattyCore
                 self.stdin = input
                 let ready: @MainActor () -> Void = {
                     guard self.generation == token else { return }
+                    self.oneTimeSecret = nil
                     self.state = .online
                     input.yield(.size(self.bridge.cols, self.bridge.rows))
                     if host.transport == .ssh, !host.startup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -85,7 +99,7 @@ import NetcattyCore
                         let pin: String? = try Vault.read("host:" + profile.host.endpoint)
                         return JumpRoute(host: profile.host, credential: profile.credential, pinned: pin)
                     }
-                    let link = try await Connection.connect(host: host, credential: credential, pinned: pin, jump: jumpRoute)
+                    let link = try await Connection.connect(host: host, credential: resolved, pinned: pin, jump: jumpRoute)
                     guard token == self.generation else { await link.close(); return }
                     self.connection = link
                     try await link.shell(cols: self.bridge.cols, rows: self.bridge.rows, inputs: stream,
@@ -99,12 +113,16 @@ import NetcattyCore
                 case SSHFailure.untrustedJump:
                     self.problem = "请先单独连接并验证跳板机。"
                 case SSHFailure.unknownHost(let key):
+                    self.oneTimeSecret = temporary
                     self.promptKey = key
                     self.state = .verifying
                 case SSHFailure.changedHost:
                     self.problem = "主机密钥已变化，连接已阻止。请通过可信渠道核实后再到主机设置中重置指纹。"
                 case SSHFailure.invalidKey:
-                    self.problem = "请检查 OpenSSH Ed25519 私钥和口令。加密私钥支持 AES-CTR 格式。"
+                    self.problem = "无法打开私钥。请检查 OpenSSH Ed25519 格式和口令，加密私钥支持 AES-CTR。"
+                    if host.login == .ed25519 { self.state = .unlocking }
+                case let error as ProxyFailure:
+                    self.problem = error.localizedDescription
                 case let error as Vault.Failure:
                     self.problem = error.localizedDescription
                 default:
@@ -125,6 +143,7 @@ import NetcattyCore
 
     func stop() {
         TerminalPicture.shared.stop(ifShowing: self)
+        oneTimeSecret = nil
         pendingStartup = nil
         modifiers.removeAll()
         _ = terminal.resignFirstResponder()

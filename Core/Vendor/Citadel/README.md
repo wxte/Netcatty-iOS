@@ -9,3 +9,5 @@ The app disables the default SFTP operation logger to keep remote paths out of t
 [Orlandos Citadel](https://github.com/orlandos-nl/Citadel/tree/ae8562f895de06ccb86fdb1cbb65fd99c8976e12) library targets, distributed under the original [MIT license](LICENSE). Examples, tests and example-only dependencies have been omitted.
 
 Netcatty uses the negotiated SFTP v3 packet format for SSH_FXP_RENAME. The serializer omits the extra flags field when flags are zero. The parser also accepts the v3 format without flags. This avoids SSH_FX_BAD_MESSAGE during upload finalization and rename on strict v3 servers such as AsyncSSH. See [SFTP v3 §6.5](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-6.5). Retest a multichunk upload and a Unicode rename when updating the dependency.
+
+The client also applies the configured TCP keepalive interval on Darwin, sets a login deadline, closes the channel on handshake failure, and optionally installs a transport initializer before starting SSH. Netcatty uses the initializer for user-configured HTTP CONNECT and SOCKS5 connections. Server host key verification remains mandatory.

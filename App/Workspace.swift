@@ -169,7 +169,7 @@ final class Workspace {
         load()
         deferredAlert = false
         reminders.clear()
-        if pending == nil { phase = .connected }
+        if pending == nil { phase = .connected; reminders.preview = nil }
         refresh()
     }
 
@@ -180,7 +180,25 @@ final class Workspace {
         }
     }
 
+    func handle(_ url: URL) {
+        guard url.scheme == "netcatty-ios", let section = url.host, ["terminal", "catty"].contains(section) else { return }
+        if section == "catty" && url.lastPathComponent == "general" { showChat(for: nil); return }
+        guard let id = UUID(uuidString: url.lastPathComponent), sessions.contains(where: { $0.id == id }) else { return }
+        if section == "catty" { showChat(for: id) }
+        else {
+            dismissChat()
+            selection = id
+            tab = .terminal
+        }
+    }
+
     func refresh() {
+        if phase == .connected {
+            let target = active?.state == .online ? active : sessions.first { $0.state == .online }
+            reminders.sessionID = target?.id
+            reminders.hostName = target.map { String($0.host.name.prefix(40)) }
+            reminders.preview = nil
+        }
         reminders.refresh(connections: online, phase: phase)
     }
 
@@ -215,6 +233,9 @@ final class Workspace {
         chat.excerpt = nil
         chat.history.append(ChatMessage(.user, question))
         pending = chat
+        reminders.sessionID = chatSession?.id
+        reminders.hostName = chatSession.map { String($0.host.name.prefix(40)) }
+        reminders.preview = nil
         phase = .working
         refresh()
         background[token] = UIApplication.shared.beginBackgroundTask(withName: "Catty") { [weak self] in
@@ -239,6 +260,9 @@ final class Workspace {
                 chat.partial = ""
                 chat.history.append(ChatMessage(.assistant, answer))
                 if chat.history.count > 60 { chat.history.removeFirst(chat.history.count - 60) }
+                if UserDefaults.standard.bool(forKey: "island.preview") {
+                    reminders.preview = String(answer.prefix(120)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                }
                 phase = .finished
             } catch {
                 guard !Task.isCancelled, requestID == token, pending === chat else { return }
@@ -285,6 +309,7 @@ final class Workspace {
         self.pending = nil
         let shouldAlert = expired && UIApplication.shared.applicationState == .background
         phase = shouldAlert ? .failed : .connected
-        reminders.refresh(connections: online, phase: phase, alert: shouldAlert)
+        if shouldAlert { reminders.refresh(connections: online, phase: phase, alert: true) }
+        else { refresh() }
     }
 }

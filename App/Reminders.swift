@@ -10,11 +10,18 @@ final class Reminders {
     private var epoch = UUID()
     private let notificationID = "catty.reply"
 
+    var sessionID: UUID?
+    var hostName: String?
+    var preview: String?
+
     var showIsland: Bool { UserDefaults.standard.object(forKey: "island") as? Bool ?? true }
     var enabled: Bool { UserDefaults.standard.bool(forKey: "reminders") }
 
     func refresh(connections: Int, phase: Phase = .connected, alert: Bool = false,
                  then completion: @escaping () -> Void = {}) {
+        let target = sessionID
+        let name = hostName
+        let snippet = preview
         let token = epoch
         let previous = serial
         serial = Task {
@@ -23,7 +30,11 @@ final class Reminders {
             let app = UIApplication.shared
             let available = showIsland && ActivityAuthorizationInfo().areActivitiesEnabled
             let shouldShow = available && (connections > 0 || phase != .connected)
-            let state = NetcattyActivity.ContentState(connections: connections, phase: phase)
+            let defaults = UserDefaults.standard
+            let visibleName = defaults.bool(forKey: "island.host") ? name : nil
+            let brief = defaults.bool(forKey: "island.preview") && phase == .finished ? snippet : nil
+            let state = NetcattyActivity.ContentState(connections: connections, phase: phase,
+                sessionID: target, hostName: visibleName, preview: brief)
             let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(600))
             var current: Activity<NetcattyActivity>?
             for activity in Activity<NetcattyActivity>.activities {
@@ -52,7 +63,7 @@ final class Reminders {
                 body.sound = .default
                 let request = UNNotificationRequest(identifier: notificationID, content: body, trigger: nil)
                 try? await UNUserNotificationCenter.current().add(request)
-                if app.applicationState == .active || epoch != token { clear() }
+                if app.applicationState == .active || epoch != token { removeNotification() }
             case .none:
                 await current?.update(content)
             }
@@ -61,6 +72,10 @@ final class Reminders {
 
     func clear() {
         epoch = UUID()
+        removeNotification()
+    }
+
+    private func removeNotification() {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [notificationID])
         center.removeDeliveredNotifications(withIdentifiers: [notificationID])

@@ -17,6 +17,7 @@ struct SettingsExtras: View {
                 Text("列表").tag("list")
                 Text("分组树").tag("tree")
             }
+            NavigationLink("背景图片") { BackgroundSettings() }
             NavigationLink("终端主题与快捷键") { TerminalPreferences() }
         }
     }

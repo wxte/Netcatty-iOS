@@ -58,8 +58,10 @@ public struct JumpRoute: Sendable {
 
 public final class Connection {
     let client: SSHClient
+    private let environment: [String: String]
     private let gateway: Connection?
-    private init(_ client: SSHClient, gateway: Connection?) {
+    private init(_ client: SSHClient, gateway: Connection?, environment: [String: String]) {
+        self.environment = environment
         self.client = client
         self.gateway = gateway
     }
@@ -85,8 +87,14 @@ public final class Connection {
             auth = { .ed25519(username: host.user, privateKey: key) }
         }
         try Task.checkCancellation()
-        var settings = SSHClientSettings(host: host.address, port: host.port,
+        var settings = SSHClientSettings(host: host.proxy?.host ?? host.address, port: host.proxy?.port ?? host.port,
                                          authenticationMethod: auth, hostKeyValidator: .custom(validator))
+        if let proxy = host.proxy {
+            settings.prepareTransport = { channel in
+                try channel.pipeline.syncOperations.addHandler(
+                    ProxyNegotiator(proxy: proxy, destination: host.address, port: host.port))
+            }
+        }
         settings.connectTimeout = .seconds(Int64(host.timeout))
         settings.tcpKeepAliveSeconds = host.keepAlive
         var gateway: Connection?
@@ -106,7 +114,7 @@ public final class Connection {
                 try? await client.close()
                 throw CancellationError()
             }
-            return Connection(client, gateway: gateway)
+            return Connection(client, gateway: gateway, environment: host.environment ?? [:])
         } catch {
             await gateway?.close()
             throw validator.error ?? error
@@ -126,7 +134,10 @@ public final class Connection {
             wantReply: true, term: "xterm-256color", terminalCharacterWidth: max(1, cols),
             terminalRowHeight: max(1, rows), terminalPixelWidth: 0, terminalPixelHeight: 0,
             terminalModes: .init([.ECHO: 1]))
-        try await client.withPTY(request) { inbound, writer in
+        let variables = environment.sorted { $0.key < $1.key }.map {
+            SSHChannelRequestEvent.EnvironmentRequest(wantReply: false, name: $0.key, value: $0.value)
+        }
+        try await client.withPTY(request, environment: variables) { inbound, writer in
             let send = Task {
                 do {
                     // One writer keeps keystrokes, pastes and window changes in order.

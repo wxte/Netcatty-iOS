@@ -69,7 +69,7 @@ public struct Shelf: Codable, Sendable {
             guard let identity = keys.first(where: { $0.id == id }) else { throw ArchiveError.missingKey }
             profile.credential = identity.credential
         }
-        guard !profile.credential.secret.isEmpty else { throw ArchiveError.missingKey }
+        guard profile.host.login == .password || !profile.credential.secret.isEmpty else { throw ArchiveError.missingKey }
         return profile
     }
 
@@ -79,7 +79,9 @@ public struct Shelf: Codable, Sendable {
               target.host.jumpID == nil, id != host.id else {
             throw ArchiveError.missingJump
         }
-        return try resolved(target)
+        let gateway = try resolved(target)
+        guard !gateway.credential.secret.isEmpty else { throw ArchiveError.missingKey }
+        return gateway
     }
 
     public var total: Int { profiles.count + keys.count + snippets.count }
@@ -116,6 +118,7 @@ public struct Shelf: Codable, Sendable {
                 keyMapping[id] = entry.id
             }
         }
+        let proxies = root["proxyProfiles"] as? [Row] ?? []
         for source in root["hosts"] as? [Row] ?? [] {
             let id = identifier(source)
             var p = Profile()
@@ -129,9 +132,33 @@ public struct Shelf: Codable, Sendable {
                 p.host.transport = .telnet
                 if source["port"] == nil { p.host.port = 23 }
             }
+            let proxyID = text(source["proxyProfileId"])
+            let config: Any?
+            if proxyID.isEmpty {
+                config = source["proxyConfig"]
+            } else {
+                let matches = proxies.filter { identifier($0) == proxyID }
+                guard matches.count == 1, let data = matches.first?["config"] as? Row else { skipped += 1; continue }
+                config = data
+            }
+            if let config, !(config is NSNull) {
+                guard let fields = config as? Row, let kind = ProxySettings.Kind(rawValue: text(fields["type"])),
+                      chain.isEmpty else { skipped += 1; continue }
+                var relay = ProxySettings()
+                relay.type = kind
+                relay.host = text(fields["host"])
+                relay.port = fields["port"] as? Int ?? 0
+                relay.username = text(fields["username"])
+                relay.password = text(fields["password"])
+                p.host.proxy = relay
+            }
+            if let variables = source["environmentVariables"] as? [Row], !variables.isEmpty {
+                var env = [String: String]()
+                for item in variables { env[text(item["name"])] = text(item["value"]) }
+                p.host.environment = env
+            }
             guard (proto.isEmpty || proto == "ssh" || proto == "telnet"), p.host.isValid, chain.count <= 1,
                   p.host.transport == .ssh || chain.isEmpty,
-                  text(source["proxyProfileId"]).isEmpty, !(source["proxyConfig"] is Row),
                   id.isEmpty || hostMapping[id] == nil else { skipped += 1; continue }
             let identity = text(source["identityFileId"])
             if p.host.transport == .telnet {
@@ -163,8 +190,8 @@ public struct Shelf: Codable, Sendable {
         for (var p, hop) in pending {
             if let hop {
                 guard let target = hostMapping[hop], target != p.id,
-                      pending.contains(where: { $0.0.id == target && $0.1 == nil }) ||
-                        profiles.contains(where: { $0.id == target && $0.host.jumpID == nil }) else {
+                      pending.contains(where: { $0.0.id == target && $0.1 == nil && $0.0.host.transport == .ssh }) ||
+                        profiles.contains(where: { $0.id == target && $0.host.jumpID == nil && $0.host.transport == .ssh }) else {
                     skipped += 1
                     continue
                 }
@@ -201,6 +228,13 @@ public struct Shelf: Codable, Sendable {
                             "username": host.user, "port": host.port, "protocol": host.transport.rawValue,
                             "pinned": p.pinned, "group": p.group, "tags": p.tags,
                             "startupCommand": host.startup, "keepAliveInterval": host.keepAlive, "connectTimeout": host.timeout]
+            if let proxy = host.proxy {
+                row["proxyConfig"] = ["type": proxy.type.rawValue, "host": proxy.host, "port": proxy.port,
+                                      "username": proxy.username, "password": proxy.password] as Row
+            }
+            if let environment = host.environment {
+                row["environmentVariables"] = environment.sorted { $0.key < $1.key }.map { ["name": $0.key, "value": $0.value] }
+            }
             if let jump = host.jumpID { row["hostChain"] = ["hostIds": [jump.uuidString]] }
             if host.login == .password {
                 row["authMethod"] = "password"

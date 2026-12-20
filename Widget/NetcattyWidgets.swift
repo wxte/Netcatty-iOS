@@ -11,29 +11,34 @@ struct NetcattyWidgets: Widget {
             HStack(spacing: 14) {
                 Image(systemName: "terminal.fill").font(.title).foregroundStyle(accent)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("Netcatty").font(.headline)
+                    Text(verbatim: context.state.hostName ?? "Netcatty").lineLimit(1).font(.headline)
                     status(context.state)
+                    preview(context.state)
                 }
                 Spacer()
                 connectionCount(context.state)
             }
             .padding(16)
+            .widgetURL(context.state.destination)
             .activityBackgroundTint(Color(white: 0.09))
             .foregroundStyle(.white)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label("Netcatty", systemImage: "terminal.fill").foregroundStyle(accent)
+                    Label(context.state.hostName ?? "Netcatty", systemImage: "terminal.fill").lineLimit(1).foregroundStyle(accent)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     connectionCount(context.state)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack {
-                        status(context.state)
-                        Spacer()
-                        Text(context.attributes.started, style: .timer)
-                            .monospacedDigit().multilineTextAlignment(.trailing).frame(width: 96)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            status(context.state)
+                            Spacer()
+                            Text(context.attributes.started, style: .timer)
+                                .monospacedDigit().multilineTextAlignment(.trailing).frame(width: 96)
+                        }
+                        preview(context.state)
                     }
                 }
             } compactLeading: {
@@ -44,7 +49,14 @@ struct NetcattyWidgets: Widget {
             } minimal: {
                 Image(systemName: context.state.phase.symbol).foregroundStyle(accent)
             }
+            .widgetURL(context.state.destination)
             .keylineTint(accent)
+        }
+    }
+
+    @ViewBuilder private func preview(_ state: NetcattyActivity.ContentState) -> some View {
+        if let preview = state.preview, !preview.isEmpty {
+            Text(verbatim: preview).font(.caption).lineLimit(2).foregroundStyle(.secondary)
         }
     }
 

@@ -50,7 +50,44 @@ private struct ChatBody: View {
     @Bindable var chat: Conversation
     let configure: () -> Void
     @FocusState private var typing: Bool
+    @State private var sampling = false
     private var working: Bool { model.pending === chat }
+
+    private func sample(_ panel: SystemPanel, session: Session) {
+        guard let link = session.connection, !sampling, !working else { return }
+        sampling = true
+        Task {
+            defer { sampling = false }
+            do {
+                let output = try await link.inspect(panel)
+                guard model.chat === chat, model.chatSession === session, session.connection === link,
+                      !working, chat.excerpt == nil else { return }
+                chat.excerpt = String(output.prefix(8000))
+                if chat.draft.isEmpty {
+                    chat.draft = "请根据附带的\(panel.rawValue)数据，解释服务器的当前情况，并列出需要我确认的问题。"
+                }
+            } catch { chat.problem = "无法读取数据，请检查当前连接和系统工具。" }
+        }
+    }
+
+    private func attachments(_ session: Session) -> some View {
+        Menu {
+            Button("终端选区或当前屏幕") {
+                guard model.chat === chat, model.chatSession === session else { return }
+                chat.excerpt = session.excerpt
+            }
+            if session.connection != nil {
+                Section("通过 SSH 读取并预览，确认后再发送") {
+                    ForEach([SystemPanel.status, .processes, .storage, .containers, .services], id: \.self) { panel in
+                        Button(panel.rawValue) { sample(panel, session: session) }
+                    }
+                }
+            }
+        } label: {
+            if sampling { ProgressView() }
+            else { Image(systemName: "terminal").font(.title3).frame(width: 34, height: 38) }
+        }.accessibilityLabel("预览终端选区或服务器状态").disabled(working || sampling || chat.excerpt != nil)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -125,14 +162,7 @@ private struct ChatBody: View {
                 }.disabled(model.pending != nil).padding(.vertical, 4)
             }
             HStack(alignment: .bottom, spacing: 12) {
-                if let session = model.chatSession {
-                    Button {
-                        guard model.chat === chat, model.chatSession === session else { return }
-                        chat.excerpt = session.excerpt
-                    } label: {
-                        Image(systemName: "terminal").font(.title3).frame(width: 34, height: 38)
-                    }.accessibilityLabel("预览终端选区或当前屏幕").disabled(working || chat.excerpt != nil)
-                }
+                if let session = model.chatSession { attachments(session) }
                 TextField("询问 Catty", text: $chat.draft, axis: .vertical)
                     .focused($typing).lineLimit(1...6).padding(.vertical, 9)
                     .disabled(working)
@@ -146,7 +176,7 @@ private struct ChatBody: View {
                         else { model.ask(chat) }
                     } label: { Image(systemName: "arrow.up.circle.fill").font(.title) }
                         .accessibilityLabel("发送")
-                        .disabled(model.pending != nil || chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(sampling || model.pending != nil || chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .padding(.horizontal, 13).padding(.vertical, 7)
@@ -160,6 +190,8 @@ struct SettingsScreen: View {
     @Environment(Workspace.self) private var model
     @AppStorage("fontSize") private var fontSize = 13.0
     @AppStorage("island") private var island = true
+    @AppStorage("island.host") private var showName = false
+    @AppStorage("island.preview") private var showPreview = false
     @AppStorage("reminders") private var reminders = false
     @State private var permission = false
 
@@ -182,6 +214,10 @@ struct SettingsScreen: View {
             } footer: { Text("兼容 Chat Completions。密钥保存在本机，不会自动执行模型建议的命令。") }
             Section {
                 Toggle("灵动岛与锁屏实时活动", isOn: $island)
+                if island {
+                    Toggle("显示主机名称", isOn: $showName)
+                    Toggle("显示 Catty 回答摘要", isOn: $showPreview)
+                }
                 Toggle("Catty 后台提醒", isOn: $reminders)
                     .onChange(of: reminders) { _, on in
                         if on {
@@ -196,7 +232,7 @@ struct SettingsScreen: View {
                     Text("系统通知未授权，实时活动不可用时将无法提醒。").font(.footnote).foregroundStyle(.secondary)
                 }
             } header: { Text("灵动岛") } footer: {
-                Text("仅显示连接数和处理状态。后台回答完成或出错时优先使用实时活动，没有实时活动才发送系统通知。后台运行时长由 iOS 决定。")
+                Text("名称和摘要默认隐藏，开启后可能在锁屏显示敏感内容。后台回答完成或出错时优先使用实时活动，没有实时活动才发送系统通知。后台运行时长由 iOS 决定。")
             }
             Section {
                 LabeledContent("Netcatty", value: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") + " · 预览版")

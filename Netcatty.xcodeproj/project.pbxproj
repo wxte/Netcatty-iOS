@@ -33,6 +33,7 @@
 		E7A395B60995A5D725007B29 /* Reminders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EE0AB14DFF757D986D4A7A5 /* Reminders.swift */; };
 		EAC47E684E7429D266468895 /* NavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48E28EA874CEC9EBC8A05C67 /* NavigationTests.swift */; };
 		EC2817BFB9BAED745A50500F /* FileDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF8F567A88441921FECB84D /* FileDirectory.swift */; };
+		F9D53AAF295D6B25BC11A1A7 /* BackgroundSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCA4F4B275B43621A70C35AD /* BackgroundSettings.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -90,6 +91,7 @@
 		C602E92D69E71C285E5C3613 /* Vault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vault.swift; sourceTree = "<group>"; };
 		CA2E30CEA56A7EF18DF73892 /* TerminalScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalScreen.swift; sourceTree = "<group>"; };
 		CA43D6930731AFC0A83F85BA /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		CCA4F4B275B43621A70C35AD /* BackgroundSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundSettings.swift; sourceTree = "<group>"; };
 		D5B882EBD1F572C2FCD91708 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		DC2D934D0DC3F330FCE253DD /* NetcattyActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetcattyActivity.swift; sourceTree = "<group>"; };
 		F0349F31B6437763CB124F24 /* Netcatty.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Netcatty.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -124,6 +126,7 @@
 				A01A546007921D4D5F114F1D /* Acknowledgements.txt */,
 				93D666478ED7BE247B278C67 /* ArchiveView.swift */,
 				4181A44740D6EB96D98B8E7B /* Assets.xcassets */,
+				CCA4F4B275B43621A70C35AD /* BackgroundSettings.swift */,
 				94D7111A7E5A3D95D80ADDC2 /* ChatContent.swift */,
 				3EA28130C34003F142C70668 /* ChatScreen.swift */,
 				0FA98CD49332350DD75D02DA /* Collections.swift */,
@@ -318,6 +321,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				6356C7FFD36AFF500F26F33B /* ArchiveView.swift in Sources */,
+				F9D53AAF295D6B25BC11A1A7 /* BackgroundSettings.swift in Sources */,
 				84F406CEB20589A8F1134A80 /* ChatContent.swift in Sources */,
 				12DB8FBF0011CFF237BA6E50 /* ChatScreen.swift in Sources */,
 				0E8E117D34A54D3B3361B331 /* Collections.swift in Sources */,
@@ -422,7 +426,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -556,7 +560,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

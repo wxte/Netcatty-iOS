@@ -112,6 +112,7 @@ public struct SSHClientSettings: Sendable {
     internal var channelHandlers: [ChannelHandler & Sendable] = []
     public var connectTimeout: TimeAmount = .seconds(30)
     public var tcpKeepAliveSeconds: Int = 0
+    public var prepareTransport: (@Sendable (Channel) throws -> Void)?
 
     public init(
         host: String,
@@ -222,6 +223,8 @@ final class SSHClientSession: Sendable {
         }
         
         let bootstrap = ClientBootstrap(group: eventLoop).channelInitializer { channel in
+            do { try settings.prepareTransport?(channel) }
+            catch { return channel.eventLoop.makeFailedFuture(error) }
             return Self.addHandlers(on: channel, inboundChannelHandler: inboundChannelHandler, settings: settings)
         }
         .connectTimeout(settings.connectTimeout)

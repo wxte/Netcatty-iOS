@@ -239,11 +239,15 @@ struct HostEditor: View {
     private var saved: Profile? { model.profiles.first { $0.id == profile.id } }
     private var host: NetcattyCore.Host { profile.host }
 
+    @State private var proxy = ProxySettings()
+    @State private var proxyPort = "8080"
+    @State private var useProxy = false
+    @State private var variables = ""
     @State private var tagText = ""
     @State private var port = ""
     private var valid: Bool {
         guard let number = Int(port), (1...65535).contains(number), !host.address.isEmpty else { return false }
-        return host.transport == .telnet || (!host.user.isEmpty && (host.identityID != nil || !profile.credential.secret.isEmpty))
+        return host.transport == .telnet || (!host.user.isEmpty && (host.login == .password || host.identityID != nil || !profile.credential.secret.isEmpty))
     }
     private var connection: some View {
         Section("连接") {
@@ -258,6 +262,12 @@ struct HostEditor: View {
                 profile.host.login = .password
                 profile.host.startup = ""
                 profile.host.user = type == .ssh ? "root" : ""
+                if type == .telnet {
+                    useProxy = false
+                    profile.host.proxy = nil
+                    profile.host.environment = nil
+                    variables = ""
+                }
             }
             TextField("名称（可选）", text: $profile.host.label)
             TextField("主机名或 IP", text: $profile.host.address)
@@ -281,7 +291,7 @@ struct HostEditor: View {
                 Text("SSH 密钥").tag(NetcattyCore.Host.Login.ed25519)
             }.pickerStyle(.segmented)
             if host.login == .password {
-                SecureField("密码", text: $profile.credential.secret).textContentType(.password)
+                SecureField("密码（留空则连接时询问）", text: $profile.credential.secret).textContentType(.password)
             } else {
                 Picker("密钥来源", selection: $profile.host.identityID) {
                     Text("手动填写").tag(UUID?.none)
@@ -302,9 +312,37 @@ struct HostEditor: View {
                     Text(p.host.name).tag(Optional(p.id))
                 }
             }
+            .disabled(useProxy)
             TextField("启动命令（执行前确认）", text: $profile.host.startup, axis: .vertical)
         } header: { Text("SSH 登录") } footer: {
             Text("凭据只保存在本机钥匙串。支持 OpenSSH Ed25519。使用跳板前请先单独连接并验证它的指纹。")
+        }
+    }
+
+    private var advanced: some View {
+        Section {
+            Toggle("使用代理", isOn: $useProxy).disabled(host.jumpID != nil)
+            if useProxy {
+                Picker("类型", selection: $proxy.type) {
+                    Text("HTTP CONNECT").tag(ProxySettings.Kind.http)
+                    Text("SOCKS5").tag(ProxySettings.Kind.socks5)
+                }.onChange(of: proxy.type) { _, kind in
+                    if ["8080", "1080", ""].contains(proxyPort) { proxyPort = kind == .http ? "8080" : "1080" }
+                }
+                TextField("代理地址", text: $proxy.host).keyboardType(.URL)
+                TextField("代理端口", text: $proxyPort).keyboardType(.numberPad)
+                TextField("代理用户名（可选）", text: $proxy.username)
+                SecureField("代理密码", text: $proxy.password)
+            }
+            TextField("环境变量，如 LANG=en_US.UTF-8", text: $variables, axis: .vertical)
+                .lineLimit(1...8).font(.callout.monospaced())
+        } header: { Text("高级连接") } footer: {
+            Text("代理与跳板机二选一。代理认证信息可能明文传输，仅使用可信代理。环境变量每行填写一项 NAME=value，生效范围由服务器决定。")
+        }
+        .onChange(of: proxy.host + "|" + proxyPort) {
+            if let old = saved?.host.proxy, proxy.host != old.host || proxyPort != String(old.port) {
+                proxy.password = ""
+            }
         }
     }
 
@@ -332,6 +370,21 @@ struct HostEditor: View {
         profile.host.port = Int(port) ?? 0
         profile.host.address = host.address.trimmingCharacters(in: .whitespacesAndNewlines)
         profile.host.user = host.user.trimmingCharacters(in: .whitespacesAndNewlines)
+        if host.transport == .ssh {
+            proxy.port = Int(proxyPort) ?? 0
+            if useProxy && !proxy.valid { issue = ProxyFailure.invalid.localizedDescription; return }
+            profile.host.proxy = useProxy ? proxy : nil
+            var vars = [String: String]()
+            for line in variables.split(whereSeparator: \.isNewline) {
+                let pair = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                guard pair.count == 2, NetcattyCore.Host.validVariable(pair[0], pair[1]), vars[pair[0]] == nil else {
+                    issue = "请检查环境变量的格式、变量名和重复项。"
+                    return
+                }
+                vars[pair[0]] = pair[1]
+            }
+            profile.host.environment = vars.isEmpty ? nil : vars
+        }
         guard host.isValid else { issue = "请检查地址、端口和用户名。"; return }
         profile.group = profile.group.trimmingCharacters(in: .whitespacesAndNewlines)
         profile.tags = tagText.components(separatedBy: CharacterSet(charactersIn: ",，"))
@@ -344,7 +397,7 @@ struct HostEditor: View {
         NavigationStack {
             Form {
                 connection
-                if host.transport == .ssh { credentials }
+                if host.transport == .ssh { credentials; advanced }
                 preferences
                 if let saved, let fingerprint {
                     Section("已信任的主机指纹") {
@@ -376,6 +429,13 @@ struct HostEditor: View {
             }
             .onAppear {
                 port = String(host.port)
+                if let savedProxy = host.proxy {
+                    proxy = savedProxy
+                    proxyPort = String(savedProxy.port)
+                    useProxy = true
+                }
+                variables = (host.environment ?? [:]).sorted { $0.key < $1.key }
+                    .map { $0.key + "=" + $0.value }.joined(separator: "\n")
                 tagText = profile.tags.joined(separator: ", ")
                 if let saved, let key: String = try? Vault.read("host:" + saved.host.endpoint) {
                     fingerprint = SSHFailure.fingerprint(key)

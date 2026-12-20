@@ -16,6 +16,25 @@ struct MonitorView: View {
     @State private var staged: String?
     @State private var link: Connection?
     @State private var loading = true
+    @State private var ordering = 1
+    @State private var descending = true
+    private var detailedProcesses: Bool { (lines.first?.split(whereSeparator: \.isWhitespace).count ?? 0) >= 6 }
+
+    private var filtered: [String] {
+        let result = lines.filter { filter.isEmpty || $0.localizedCaseInsensitiveContains(filter) }
+        guard panel == .processes, detailedProcesses else { return result }
+        let indexed = result.map { line -> (String, String) in
+            let fields = line.split(maxSplits: 5, whereSeparator: \.isWhitespace)
+            return (line, fields.indices.contains(ordering) ? String(fields[ordering]) : "")
+        }
+        return indexed.sorted { left, right in
+            if ordering < 3 {
+                let a = Double(left.1) ?? 0, b = Double(right.1) ?? 0
+                return descending ? a > b : a < b
+            }
+            return left.1.localizedStandardCompare(right.1) == (descending ? .orderedDescending : .orderedAscending)
+        }.map { $0.0 }
+    }
 
     var body: some View {
         NavigationStack {
@@ -121,14 +140,27 @@ struct MonitorView: View {
         VStack(spacing: 0) {
             SearchBox(text: $filter, prompt: "搜索" + panel.rawValue).padding(.horizontal)
             if panel == .processes {
-                Text("PID     CPU%     MEM%     状态     进程").font(.caption.monospaced()).padding(.top, 8)
+                if detailedProcesses {
+                    HStack {
+                        Picker("排序", selection: $ordering) {
+                            Text("PID").tag(0)
+                            Text("CPU").tag(1)
+                            Text("内存").tag(2)
+                            Text("用户").tag(4)
+                            Text("进程").tag(5)
+                        }.pickerStyle(.segmented)
+                        Button { descending.toggle() } label: { Image(systemName: descending ? "arrow.down" : "arrow.up") }
+                    }.padding(.horizontal, 14)
+                    Text("PID    CPU%    MEM%    状态    用户    进程").font(.caption.monospaced())
+                } else { Text("PID     用户     进程").font(.caption.monospaced()) }
             }
             if panel == .tmux { Button("新建会话") { staged = "tmux new-session" }.padding(.top, 6) }
+            let matches = filtered
             List {
-                if lines.isEmpty { Text("暂无记录").foregroundStyle(.secondary) }
-                ForEach(lines.indices, id: \.self) { index in
-                    let row = lines[index]
-                    if filter.isEmpty || row.localizedCaseInsensitiveContains(filter) {
+                if matches.isEmpty { Text("暂无记录").foregroundStyle(.secondary) }
+                ForEach(matches.indices, id: \.self) { index in
+                    let row = matches[index]
+                    Group {
                         HStack {
                             Text(verbatim: row).font(.caption.monospaced()).textSelection(.enabled)
                             Spacer()

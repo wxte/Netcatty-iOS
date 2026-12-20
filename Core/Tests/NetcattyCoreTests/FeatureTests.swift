@@ -41,6 +41,25 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(profile.group, "")
     }
 
+    func testProxyImportPreservesRouteOrSkipsHost() throws {
+        let json = #"""
+        {"hosts":[{"hostname":"web.invalid","username":"a","proxyProfileId":"relay",
+        "environmentVariables":[{"name":"LANG","value":"zh_CN.UTF-8"}]},
+        {"hostname":"missing.invalid","username":"b","proxyProfileId":"gone"}],
+        "proxyProfiles":[{"id":"relay","config":{"host":"relay.invalid","port":1080,"type":"socks5"}}]}
+        """#
+        let result = try Shelf().importing(Data(json.utf8))
+        XCTAssertEqual(result.skipped, 1)
+        XCTAssertEqual(result.added, 1)
+        let copy = try Shelf().importing(result.shelf.archive(password: "demo"), password: "demo").shelf
+        let host = try XCTUnwrap(copy.profiles.first?.host)
+        XCTAssertEqual(host.proxy?.type, .socks5)
+        XCTAssertEqual(host.proxy?.host, "relay.invalid")
+        XCTAssertEqual(host.environment?["LANG"], "zh_CN.UTF-8")
+        XCTAssertFalse(NetcattyCore.Host.validVariable("a b", "ok"))
+        XCTAssertFalse(NetcattyCore.Host.validVariable("a", "bad\nvalue"))
+    }
+
     func testEncryptedShelfRoundTrip() throws {
         let json = #"""
         {"hosts":[{"id":"web","hostname":"web.invalid","username":"test","identityFileId":"key",
@@ -69,6 +88,26 @@ final class FeatureTests: XCTestCase {
         var partial = CattyStream()
         XCTAssertThrowsError(try partial.consume(#"data: {"choices":[{"finish_reason":"length"}]}"#))
         XCTAssertThrowsError(try partial.finish())
+    }
+
+    func testExplicitRejectionOfStreamingFallsBackOnce() async throws {
+        actor Trace {
+            var payloads = [Bool]()
+            func record(_ sent: Bool) { payloads.append(sent) }
+        }
+        let trace = Trace()
+        let client = CattyClient { request in
+            let body = try XCTUnwrap(request.httpBody)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let stream = json["stream"] as? Bool == true
+            await trace.record(stream)
+            if stream { return (Data(#"{"error":{"message":"stream not supported"}}"#.utf8), 422) }
+            return (Data(#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#.utf8), 200)
+        }
+        let answer = try await client.reply(to: "问", endpoint: "https://demo.invalid/v1", model: "fixture", progress: { _ in })
+        let calls = await trace.payloads
+        XCTAssertEqual(calls, [true, false])
+        XCTAssertEqual(answer, "OK")
     }
 
     func testMonitorDeltas() {

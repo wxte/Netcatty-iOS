@@ -19,7 +19,7 @@ public enum SystemPanel: String, CaseIterable, Sendable {
           awk '{print "load=" $1, $2, $3}' /proc/loadavg
         fi
         """#
-        case .processes: return "ps -eo pid=,pcpu=,pmem=,stat=,comm= --sort=-pcpu 2>/dev/null | head -300; if ! ps -eo pid= --sort=-pcpu >/dev/null 2>&1; then ps -o pid,comm | head -300; fi"
+        case .processes: return "if ps -eo pid= --sort=-pcpu >/dev/null 2>&1; then ps -eo pid=,pcpu=,pmem=,stat=,user=,comm= --sort=-pcpu | head -3000; else ps -o pid,user,comm | head -3000; fi"
         case .storage: return "df -hP"
         case .containers: return "docker ps -a --format '{{.ID}}  {{.Names}}  {{.Image}}  {{.Status}}'"
         case .images: return "docker image ls --format '{{.ID}}  {{.Repository}}:{{.Tag}}  {{.Size}}'"
@@ -33,6 +33,8 @@ public enum SystemPanel: String, CaseIterable, Sendable {
     public var actions: [String] {
         switch self {
         case .processes: return ["暂停", "继续", "结束"]
+        case .images: return ["查看详情"]
+        case .compose: return ["查看容器", "日志"]
         case .containers: return ["日志", "启动", "停止", "重启", "进入终端"]
         case .services: return ["查看状态", "启动", "停止", "重启"]
         case .tmux: return ["接入"]
@@ -60,6 +62,12 @@ public enum SystemPanel: String, CaseIterable, Sendable {
         case .services:
             guard let verb = verbs[action] else { return nil }
             return name.hasSuffix(".service") ? "systemctl \(verb) \(name)" : "rc-service \(name) \(verb)"
+        case .images:
+            guard name.count == 12, name.allSatisfy(\.isHexDigit) else { return nil }
+            return "docker image inspect \(name)"
+        case .compose:
+            guard name != "NAME" else { return nil }
+            return "docker compose -p \(name) " + (action == "日志" ? "logs --tail 100" : "ps")
         case .tmux: return "tmux attach-session -t =\(name)"
         default: return nil
         }

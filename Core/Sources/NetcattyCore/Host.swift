@@ -18,6 +18,14 @@ public struct Host: Identifiable, Codable, Hashable, Sendable {
     private var connectSeconds: Int?
     private var keepSeconds: Int?
     private var initialCommand: String?
+    public var proxy: ProxySettings?
+    public var environment: [String: String]?
+    public static func validVariable(_ name: String, _ value: String) -> Bool {
+        guard let first = name.utf8.first, !(48...57).contains(first),
+              name.utf8.count <= 128, value.utf8.count <= 4096,
+              value.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
+        return name.utf8.allSatisfy { (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95 }
+    }
     public var jumpID: UUID?
     public var identityID: UUID?
     public var timeout: Int {
@@ -35,6 +43,8 @@ public struct Host: Identifiable, Codable, Hashable, Sendable {
     public var name: String { label.isEmpty ? address : label }
     public var endpoint: String { "\(address.lowercased()):\(port)" }
     public var isValid: Bool {
+        (proxy == nil || (transport == .ssh && jumpID == nil && proxy?.valid == true)) &&
+        (environment ?? [:]).allSatisfy { Self.validVariable($0.key, $0.value) } &&
         (1...65535).contains(port) && (transport == .telnet || !user.isEmpty) && !address.isEmpty &&
         !address.contains(where: { $0.isWhitespace || "/@".contains($0) }) &&
         !user.contains(where: \.isWhitespace) &&
