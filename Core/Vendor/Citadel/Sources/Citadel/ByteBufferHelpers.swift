@@ -119,10 +119,9 @@ extension ByteBuffer {
     }
     
     mutating func writeSSHString(_ string: String) {
-        let oldWriterIndex = writerIndex
-        moveWriterIndex(forwardBy: 4)
+        // Both the length and UTF-8 payload must be able to grow the buffer.
+        writeInteger(UInt32(string.utf8.count))
         writeString(string)
-        setInteger(UInt32(writerIndex - oldWriterIndex - 4), at: oldWriterIndex)
     }
     
     mutating func readSSHString() -> String? {

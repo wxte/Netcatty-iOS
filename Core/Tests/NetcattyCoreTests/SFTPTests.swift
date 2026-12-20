@@ -3,6 +3,16 @@ import NIOCore
 @testable import Citadel
 
 final class SFTPTests: XCTestCase {
+    func testStringAtCapacityBoundary() {
+        for count in 0...64 {
+            var packet = ByteBuffer(bytes: Array(repeating: UInt8(0), count: count))
+            packet.moveReaderIndex(forwardBy: count)
+            packet.writeSSHString("终端")
+            XCTAssertEqual(packet.readInteger(as: UInt32.self), 6)
+            XCTAssertEqual(packet.readString(length: 6), "终端")
+        }
+    }
+
     func testV3RenameHasNoTrailingFlags() throws {
         let old = "/a", new = "/文件.dat"
         var packet = ByteBuffer()

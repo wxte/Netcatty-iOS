@@ -1,6 +1,6 @@
 # Citadel 0.12.1
 
-The SFTP encoder writes a placeholder length before encoding each message so it can safely grow an empty output buffer.
+The SFTP encoder writes the packet and UTF-8 field lengths using capacity-growing writes so that empty or nearly full output buffers are handled safely.
 
 The input validation limit for encrypted OpenSSH keys accepts up to 256 bcrypt rounds, including 128-round keys. The importer uses the full cost specified by each key.
 
