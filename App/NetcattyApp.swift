@@ -159,7 +159,7 @@ struct PageHeader<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(title).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("page.title")
+                .accessibilityIdentifier("page.title." + title)
             Spacer(minLength: 6)
             trailing
         }

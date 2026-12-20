@@ -64,21 +64,28 @@ jobs:
         run: |
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices = json.load(sys.stdin)["devices"]; print(next(d["udid"] for runtime in sorted(devices,reverse=True) if ".iOS-" in runtime for d in devices[runtime] if d["name"].startswith("iPhone")))')
           xcrun simctl boot "$device" || true
-          xcodebuild -quiet -skipPackagePluginValidation -project Netcatty.xcodeproj -scheme Netcatty \
+          xcrun simctl bootstatus "$device" -b
+          xcodebuild -skipPackagePluginValidation -project Netcatty.xcodeproj -scheme Netcatty \
             -configuration Debug -destination "platform=iOS Simulator,id=$device" \
-            -parallel-testing-enabled NO -derivedDataPath build test > ui.log 2>&1 || {
-              grep -E 'error:|fatal:|failed|could not resolve' ui.log | head -50
-              tail -32 ui.log
-              xcrun simctl io "$device" screenshot failure.png || true
-              exit 1
-            }
+            -parallel-testing-enabled NO -derivedDataPath build -resultBundlePath UI.xcresult test > ui.log 2>&1 || failed=1
+          grep -E 'Netcatty geometry|error:|XCTAssert|Test Case .*NavigationTests|Executed [0-9]+ test' ui.log | cut -c1-320 | tail -30 || true
+          if [ -d UI.xcresult ]; then
+            xcrun xcresulttool get test-results summary --path UI.xcresult | tee summary.json || true
+            xcrun xcresulttool export attachments --path UI.xcresult --output-path screens || true
+          fi
+          if [ "${failed:-0}" = 1 ]; then
+            tail -30 ui.log
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
-          name: navigation-failure
+          name: navigation-report
+          retention-days: 5
           path: |
             ui.log
-            failure.png
+            summary.json
+            screens/
 
   preview:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, '[preview] ')

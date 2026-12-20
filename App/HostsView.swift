@@ -280,7 +280,7 @@ struct HostEditor: View {
                     .multilineTextAlignment(.trailing).keyboardType(.numberPad)
             }
             if host.transport == .ssh { TextField("用户名", text: $profile.host.user) }
-            else { Text("Telnet 使用明文传输，连接后手动登录。").foregroundStyle(.orange).font(.footnote) }
+            else { Text("Telnet 使用明文传输，连接后手动登录。").foregroundStyle(.orange).font(.footnote).accessibilityIdentifier("telnet.warning") }
         }
     }
 
@@ -360,6 +360,7 @@ struct HostEditor: View {
             Toggle("置顶", isOn: $profile.pinned)
             Stepper("连接超时  \(host.timeout) 秒", value: $profile.host.timeout, in: 5...120, step: 5)
             if host.transport == .ssh {
+                Stepper("登录超时  \(host.authTimeout) 秒", value: $profile.host.authTimeout, in: 5...180, step: 5)
                 Stepper(host.keepAlive == 0 ? "TCP 保活关闭" : "TCP 空闲探测  \(host.keepAlive) 秒",
                         value: $profile.host.keepAlive, in: 0...600, step: 10)
             }
@@ -413,7 +414,7 @@ struct HostEditor: View {
             .navigationTitle(saved == nil ? "添加主机" : "编辑主机")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.accessibilityIdentifier("cancelHost") }
                 ToolbarItem(placement: .confirmationAction) { Button("保存", action: save).disabled(!valid) }
             }
             .onChange(of: host.login) {

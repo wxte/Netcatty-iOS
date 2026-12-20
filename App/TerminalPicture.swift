@@ -124,27 +124,29 @@ final class TerminalPicture: NSObject, ObservableObject, AVPictureInPictureContr
         }
     }
 
-    func pictureInPictureControllerDidStopPictureInPicture(_ pip: AVPictureInPictureController) {
-        if controller === pip { finish() }
+    nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ pip: AVPictureInPictureController) {
+        Task { @MainActor in if controller === pip { finish() } }
     }
-    func pictureInPictureController(_ pip: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
-        if controller === pip { finish(error.localizedDescription) }
+    nonisolated func pictureInPictureController(_ pip: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        Task { @MainActor in if controller === pip { finish(error.localizedDescription) } }
     }
-    func pictureInPictureController(_ pip: AVPictureInPictureController,
+    nonisolated func pictureInPictureController(_ pip: AVPictureInPictureController,
                                    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
-        if let workspace, let hostID, controller === pip {
-            workspace.dismissChat()
-            workspace.selection = hostID
-            workspace.tab = .terminal
-            completionHandler(true)
-        } else { completionHandler(false) }
+        Task { @MainActor in
+            if let workspace, let hostID, controller === pip {
+                workspace.dismissChat()
+                workspace.selection = hostID
+                workspace.tab = .terminal
+                completionHandler(true)
+            } else { completionHandler(false) }
+        }
     }
-    func pictureInPictureControllerTimeRangeForPlayback(_ pip: AVPictureInPictureController) -> CMTimeRange {
+    nonisolated func pictureInPictureControllerTimeRangeForPlayback(_ pip: AVPictureInPictureController) -> CMTimeRange {
         CMTimeRange(start: .zero, duration: .positiveInfinity)
     }
-    func pictureInPictureControllerIsPlaybackPaused(_ pip: AVPictureInPictureController) -> Bool { false }
-    func pictureInPictureController(_ pip: AVPictureInPictureController, setPlaying playing: Bool) {}
-    func pictureInPictureController(_ pip: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
-    func pictureInPictureController(_ pip: AVPictureInPictureController, skipByInterval skipInterval: CMTime,
+    nonisolated func pictureInPictureControllerIsPlaybackPaused(_ pip: AVPictureInPictureController) -> Bool { false }
+    nonisolated func pictureInPictureController(_ pip: AVPictureInPictureController, setPlaying playing: Bool) {}
+    nonisolated func pictureInPictureController(_ pip: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
+    nonisolated func pictureInPictureController(_ pip: AVPictureInPictureController, skipByInterval skipInterval: CMTime,
                                     completion completionHandler: @escaping () -> Void) { completionHandler() }
 }

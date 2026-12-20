@@ -44,6 +44,7 @@ final class FeatureTests: XCTestCase {
     func testProxyImportPreservesRouteOrSkipsHost() throws {
         let json = #"""
         {"hosts":[{"hostname":"web.invalid","username":"a","proxyProfileId":"relay",
+        "sshTcpConnectTimeoutSeconds":12,"sshAuthReadyTimeoutSeconds":46,"keepaliveInterval":14,
         "environmentVariables":[{"name":"LANG","value":"zh_CN.UTF-8"}]},
         {"hostname":"missing.invalid","username":"b","proxyProfileId":"gone"}],
         "proxyProfiles":[{"id":"relay","config":{"host":"relay.invalid","port":1080,"type":"socks5"}}]}
@@ -55,6 +56,9 @@ final class FeatureTests: XCTestCase {
         let host = try XCTUnwrap(copy.profiles.first?.host)
         XCTAssertEqual(host.proxy?.type, .socks5)
         XCTAssertEqual(host.proxy?.host, "relay.invalid")
+        XCTAssertEqual(host.timeout, 12)
+        XCTAssertEqual(host.authTimeout, 46)
+        XCTAssertEqual(host.keepAlive, 14)
         XCTAssertEqual(host.environment?["LANG"], "zh_CN.UTF-8")
         XCTAssertFalse(NetcattyCore.Host.validVariable("a b", "ok"))
         XCTAssertFalse(NetcattyCore.Host.validVariable("a", "bad\nvalue"))

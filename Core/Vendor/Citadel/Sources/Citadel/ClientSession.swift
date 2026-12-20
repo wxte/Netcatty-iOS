@@ -112,6 +112,7 @@ public struct SSHClientSettings: Sendable {
     internal var channelHandlers: [ChannelHandler & Sendable] = []
     public var connectTimeout: TimeAmount = .seconds(30)
     public var tcpKeepAliveSeconds: Int = 0
+    public var authenticationTimeout: TimeAmount?
     public var prepareTransport: (@Sendable (Channel) throws -> Void)?
 
     public init(
@@ -174,7 +175,7 @@ final class SSHClientSession: Sendable {
     ) -> EventLoopFuture<Void> {
         let handshakeHandler = ClientHandshakeHandler(
             eventLoop: channel.eventLoop,
-            loginTimeout: settings.connectTimeout
+            loginTimeout: settings.authenticationTimeout ?? settings.connectTimeout
         )
         var clientConfiguration = SSHClientConfiguration(
             userAuthDelegate: settings.authenticationMethod(),

@@ -17,6 +17,11 @@ public struct Host: Identifiable, Codable, Hashable, Sendable {
     // Optional storage keeps records from the first native build decodable.
     private var connectSeconds: Int?
     private var keepSeconds: Int?
+    private var authSeconds: Int?
+    public var authTimeout: Int {
+        get { authSeconds ?? 30 }
+        set { authSeconds = max(5, min(180, newValue)) }
+    }
     private var initialCommand: String?
     public var proxy: ProxySettings?
     public var environment: [String: String]?

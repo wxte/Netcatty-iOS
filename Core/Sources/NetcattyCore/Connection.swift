@@ -96,6 +96,7 @@ public final class Connection {
             }
         }
         settings.connectTimeout = .seconds(Int64(host.timeout))
+        settings.authenticationTimeout = .seconds(Int64(host.authTimeout))
         settings.tcpKeepAliveSeconds = host.keepAlive
         var gateway: Connection?
         if let jump {

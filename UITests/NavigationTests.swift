@@ -2,36 +2,67 @@ import XCTest
 
 final class NavigationTests: XCTestCase {
     @MainActor
+    private func capture(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    @MainActor
     func testSwitchingTabsDoesNotMoveNavigationOrTitles() {
-        continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
-        let home = app.buttons["nav.hosts"]
-        XCTAssertTrue(home.waitForExistence(timeout: 15))
-        let baseline = home.frame
-        let header = app.staticTexts["page.title"]
-        XCTAssertTrue(header.waitForExistence(timeout: 5))
-        let top = header.frame.midY
-        for page in ["terminal", "files", "snippets", "settings", "hosts", "files", "hosts"] {
-            let button = app.buttons["nav." + page]
-            XCTAssertTrue(button.waitForExistence(timeout: 5))
-            button.tap()
-            XCTAssertTrue(button.isSelected, page)
-            XCTAssertEqual(home.frame.midY, baseline.midY, accuracy: 1, page)
-            XCTAssertEqual(home.frame.height, baseline.height, accuracy: 1, page)
-            if ["hosts", "terminal", "files", "snippets", "settings"].contains(page) {
-                XCTAssertTrue(header.waitForExistence(timeout: 4), page)
-                XCTAssertEqual(header.frame.midY, top, accuracy: 2, page)
-            }
+        let home = app.buttons["nav.hosts"].firstMatch
+        let titles = ["terminal": "终端", "files": "文件", "snippets": "片段", "settings": "设置", "hosts": "保险库"]
+        @MainActor func title(_ page: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: "page.title." + titles[page]!).firstMatch
         }
-        app.buttons["addHost"].tap()
-        let telnet = app.segmentedControls.buttons["Telnet"]
-        XCTAssertTrue(telnet.waitForExistence(timeout: 6))
+        let first = title("hosts")
+        guard home.waitForExistence(timeout: 30), first.waitForExistence(timeout: 8) else {
+            capture("startup")
+            XCTFail("Missing vault or bottom navigation\n" + app.debugDescription)
+            return
+        }
+        capture("vault")
+        let baseline = home.frame
+        let top = first.frame.midY
+        for (index, page) in ["terminal", "files", "snippets", "settings", "hosts", "files", "hosts"].enumerated() {
+            let button = app.buttons["nav." + page].firstMatch
+            guard button.waitForExistence(timeout: 8), button.isHittable else {
+                capture("missing-" + page)
+                XCTFail("Missing tab \(page)\n" + app.debugDescription)
+                return
+            }
+            button.tap()
+            let header = title(page)
+            guard header.waitForExistence(timeout: 8) else {
+                capture("missing-title-" + page)
+                XCTFail("Missing title \(page)\n" + app.debugDescription)
+                return
+            }
+            if index < 5 { capture(page) }
+            let bar = home.frame
+            let position = header.frame
+            print("Netcatty geometry \(page) \(position) \(bar)")
+            XCTAssertTrue(button.isSelected, page)
+            XCTAssertEqual(bar.midY, baseline.midY, accuracy: 1, page)
+            XCTAssertEqual(bar.height, baseline.height, accuracy: 1, page)
+            XCTAssertEqual(position.midY, top, accuracy: 2, page)
+        }
+        app.buttons["addHost"].firstMatch.tap()
+        let telnet = app.buttons["Telnet"].firstMatch
+        guard telnet.waitForExistence(timeout: 10) else {
+            capture("missing-telnet")
+            XCTFail("Missing protocol picker\n" + app.debugDescription)
+            return
+        }
         telnet.tap()
+        capture("telnet")
         XCTAssertTrue(telnet.isSelected)
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS '明文传输'")).firstMatch.waitForExistence(timeout: 3))
-        app.buttons["取消"].firstMatch.tap()
-        XCTAssertTrue(home.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["telnet.warning"].firstMatch.waitForExistence(timeout: 6))
+        app.buttons["cancelHost"].firstMatch.tap()
+        XCTAssertTrue(home.waitForExistence(timeout: 6))
         XCTAssertEqual(home.frame.midY, baseline.midY, accuracy: 1)
     }
 }

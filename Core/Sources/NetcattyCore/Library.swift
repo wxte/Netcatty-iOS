@@ -169,8 +169,9 @@ public struct Shelf: Codable, Sendable {
                 p.host.identityID = mapped
             } else { p.credential = Credential(secret: text(source["password"])) }
             p.host.startup = text(source["startupCommand"])
-            if let seconds = source["connectTimeout"] as? Int { p.host.timeout = seconds }
-            if let seconds = source["keepAliveInterval"] as? Int { p.host.keepAlive = seconds }
+            if let seconds = (source["sshTcpConnectTimeoutSeconds"] ?? source["connectTimeout"]) as? Int { p.host.timeout = seconds }
+            if let seconds = (source["keepaliveInterval"] ?? source["keepAliveInterval"]) as? Int { p.host.keepAlive = seconds }
+            if let seconds = source["sshAuthReadyTimeoutSeconds"] as? Int { p.host.authTimeout = seconds }
             p.group = text(source["group"])
             p.tags = source["tags"] as? [String] ?? []
             p.pinned = source["pinned"] as? Bool ?? false
@@ -227,7 +228,9 @@ public struct Shelf: Codable, Sendable {
             var row: Row = ["id": host.id.uuidString, "label": host.label, "hostname": host.address,
                             "username": host.user, "port": host.port, "protocol": host.transport.rawValue,
                             "pinned": p.pinned, "group": p.group, "tags": p.tags,
-                            "startupCommand": host.startup, "keepAliveInterval": host.keepAlive, "connectTimeout": host.timeout]
+                            "startupCommand": host.startup, "keepaliveInterval": host.keepAlive,
+                            "keepaliveOverride": true, "sshTcpConnectTimeoutSeconds": host.timeout,
+                            "sshAuthReadyTimeoutSeconds": host.authTimeout]
             if let proxy = host.proxy {
                 row["proxyConfig"] = ["type": proxy.type.rawValue, "host": proxy.host, "port": proxy.port,
                                       "username": proxy.username, "password": proxy.password] as Row

@@ -143,6 +143,7 @@ final class Workspace {
 
     func retry(_ session: Session, trust: String? = nil) {
         guard let profile = profiles.first(where: { $0.host == session.host }) else {
+            session.oneTimeSecret = nil
             problem = "主机资料已修改，请从主机列表重新连接。"
             return
         }
@@ -150,7 +151,10 @@ final class Workspace {
             let resolved = try shelf.resolved(profile)
             let jump = try shelf.gateway(profile.host)
             session.start(resolved.credential, accept: trust, via: jump)
-        } catch { problem = error.localizedDescription }
+        } catch {
+            session.oneTimeSecret = nil
+            problem = error.localizedDescription
+        }
     }
 
     func close(_ session: Session) {
